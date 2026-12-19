@@ -61,6 +61,7 @@ def nwp_partitions(lake, frame, source, model):
         lake.write(
             f"normalized/nwp/source={source}/model={model}/month={month}/rows.parquet",
             group, ["station", "valid_at", "run_key", "member"], coalesce=True,
+            merge_json=("units_json", "grib_steps_json", "zarr_arrays_json"),
         )
 
 
@@ -113,7 +114,8 @@ def open_meteo_frame(payload, points, source, model, api_model, fetched, run=Non
     return pd.concat(frames, ignore_index=True)
 
 
-def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=False, only=None, single=False):
+def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=False, only=None, single=False,
+                      cycles=None, stride=None, fields=None):
     spec = config["nwp"]
     points = station_points(lake, stations)
     station_key = "_".join(points["station"])
@@ -123,7 +125,14 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
         if only and model not in only:
             continue
         if single:
-            for run in settings["runs"]:
+            runs = settings["runs"]
+            if cycles is not None:
+                if not start or not end:
+                    raise ValueError("Generated single runs require start and end dates")
+                runs = [(day + pd.Timedelta(hours=hour)).strftime("%Y-%m-%dT%H:%M")
+                        for day in pd.date_range(start, end, inclusive="left", freq=f"{stride or 1}D")
+                        for hour in cycles]
+            for run in runs:
                 if (start is None or run[:10] >= start) and (end is None or run[:10] < end):
                     jobs.append((model, settings["api_model"], None, None, run))
             continue
@@ -136,12 +145,10 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
 
     def download(model, api_model, first, stop, run):
         token = run.replace(":", "") if run else f"{first:%Y%m%d}_{stop:%Y%m%d}"
-        key = f"{model}_{token}_{station_key}"
-        if not refresh and lake.done(source, key):
-            return
         params = dict(
             latitude=",".join(points["latitude"].map(str)), longitude=",".join(points["longitude"].map(str)),
-            elevation=",".join(["nan"] * len(points)), cell_selection="nearest", hourly=spec["variables"],
+            elevation=",".join(["nan"] * len(points)), cell_selection="nearest",
+            hourly=",".join(fields) if fields else spec["variables"],
             models=api_model, timezone="GMT", wind_speed_unit="kmh",
         )
         if run:
@@ -149,6 +156,12 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
         else:
             params["start_date"] = first.date().isoformat()
             params["end_date"] = (stop - pd.Timedelta(days=1)).date().isoformat()
+        key = f"{model}_{token}_{station_key}"
+        if fields:
+            from hashlib import sha256
+            key += "_" + sha256(params["hourly"].encode()).hexdigest()[:12]
+        if not refresh and lake.done(source, key):
+            return
         path, fetched = lake.fetch(source, SINGLE_RUN if run else OPEN_METEO, params, ext="json",
                                    refresh=refresh, validate=read_json)
         frame = open_meteo_frame(read_json(path), points, source, model, api_model, fetched, run)
@@ -165,11 +178,12 @@ def indexed_ranges(lines, fields):
         if len(parts) >= 6 and parts[1].isdigit():
             items.append((int(parts[1]), parts[3], parts[4], parts[5]))
     selected = {}
-    for (first, code, level, step), following in zip(items, items[1:]):
+    for index, (first, code, level, step) in enumerate(items):
         variable = GRIB_FIELDS.get((code, level))
         if variable and variable in fields:
-            # For accumulation, retain the longest matching interval by default.
-            selected.setdefault(variable, (first, following[0] - 1, step))
+            # Use an open-ended Range for the final message.
+            end = items[index + 1][0] - 1 if index + 1 < len(items) else None
+            selected.setdefault(variable, (first, end, step))
     return selected
 
 
@@ -253,7 +267,7 @@ def ingest_grib(lake, config, stations, model, *, start=None, end=None, refresh=
                 continue
             selected = indexed_ranges(idx.read_text().splitlines(), fields - units.keys())
             for variable, (first, last, step) in selected.items():
-                path, fetched = lake.fetch(source, url, headers={"Range": f"bytes={first}-{last}"},
+                path, fetched = lake.fetch(source, url, headers={"Range": f"bytes={first}-{'' if last is None else last}"},
                                            ext="grib2", refresh=refresh)
                 frame[variable], nearest, units[variable] = grib_points(path, points, grid_cache)
                 frame["model_latitude"] = [coord["lat"] for coord in nearest]

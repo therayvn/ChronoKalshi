@@ -75,8 +75,8 @@ members = ["c00", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08", "p09",
 stride_days = 1
 
 [features]
-resolutions_minutes = [1, 5, 15, 60]
-lookbacks_minutes = [5, 15, 30, 60, 120, 180, 360, 720, 1440, 2880]
+resolutions_minutes = [1, 5, 15, 30, 60]
+lookbacks_minutes = [5, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320]
 horizons_minutes = [5, 15, 30, 60, 120, 180, 360, 720, 1440]
 temperature_max_age_minutes = 75
 minute_max_age_minutes = 5

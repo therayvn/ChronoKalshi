@@ -12,7 +12,9 @@ OBS_COLUMNS = [
     "temp_f", "dewpoint_f", "rh_pct", "wind_kt", "wind_from_deg", "gust_kt",
     "station_pressure_inhg", "slp_hpa", "altimeter_inhg", "visibility_mi", "precip_1min_in",
 ]
-SOURCES = ("noaa_ghcnh", "iem_metar", "iem_minute")
+MINUTE_SOURCES = ("noaa_asos_minute", "iem_minute")
+SOURCES = ("noaa_ghcnh", "iem_metar", *MINUTE_SOURCES)
+CONTEXT_COLUMNS = ["precip_1h_in", "skyc1", "skyc2", "skyc3", "skyc4", "skyl1", "skyl2", "skyl3", "skyl4"]
 
 
 def read_files(paths, columns=None):
@@ -45,22 +47,28 @@ def read_observations(root, stations, start, stop, variables=OBS_COLUMNS, source
     return pd.concat(results, ignore_index=True) if results else pd.DataFrame(columns=[*cols, "station", "source"])
 
 
-def exact_observations(rows, station, *, research_event_time=False):
-    """Merge same-time values by source precedence and retain sample identity."""
+def station_reports(rows, station, *, research_event_time=False):
     report = rows.loc[rows["station"].eq(station)].copy()
     if report.empty:
-        return pd.DataFrame(index=pd.DatetimeIndex([], tz="UTC", name="timestamp"), columns=OBS_COLUMNS)
+        return report
     report["priority"] = report["source"].map({name: i for i, name in enumerate(SOURCES)})
     report["available_at"] = report["observed_at"]
     if not research_event_time:
         receipt = utc(report["received_at"]).fillna(report["observed_at"])
         report["available_at"] = report["observed_at"].where(report["observed_at"].ge(receipt), receipt)
-    report = report.sort_values(["observed_at", "priority", "record_id"], ascending=[True, False, True])
-    # Each exact value inherited from another source keeps its own eligibility time.
     if "station_pressure_inhg" in report:
         report["pressure_hpa"] = report["station_pressure_inhg"] * 33.8638867
+    return report
+
+
+def exact_observations(rows, station, *, research_event_time=False):
+    """Merge same-time retrospective values by source precedence."""
+    report = station_reports(rows, station, research_event_time=research_event_time)
+    if report.empty:
+        return pd.DataFrame(index=pd.DatetimeIndex([], tz="UTC", name="timestamp"), columns=OBS_COLUMNS)
+    report = report.sort_values(["observed_at", "priority", "record_id"], ascending=[True, False, True])
     grouped = report.groupby("observed_at", sort=True)
-    value_columns = [column for column in [*OBS_COLUMNS, "pressure_hpa"] if column in report]
+    value_columns = [column for column in [*OBS_COLUMNS, *CONTEXT_COLUMNS, "pressure_hpa"] if column in report]
     result = grouped[value_columns].first()
     for column in value_columns:
         present = report.loc[report[column].notna()]
@@ -93,6 +101,21 @@ def weather_day(index):
     return index.tz_convert("Etc/GMT+5").strftime("%Y-%m-%d")
 
 
+def causal_report_samples(reports, column, grid):
+    """Resolve source priority only among reports eligible at each minute."""
+    if reports.empty or column not in reports:
+        return pd.DataFrame(index=grid, columns=[column, "source"]).assign(
+            observed_at=pd.Series(pd.NaT, index=grid, dtype="datetime64[ns, UTC]"))
+    rows = reports.loc[reports[column].notna(), [column, "observed_at", "available_at", "priority", "source", "record_id"]].copy()
+    rows["eligible_minute"] = rows["available_at"].dt.ceil("min")
+    rows = rows.sort_values(["eligible_minute", "observed_at", "priority", "record_id"],
+                            ascending=[True, False, False, True]).drop_duplicates("eligible_minute")
+    rows = rows.loc[rows["observed_at"].eq(rows["observed_at"].cummax())].copy()
+    best_priority = rows.groupby("observed_at", sort=False)["priority"].cummax()
+    rows = rows.loc[rows["priority"].eq(best_priority)].drop_duplicates(["observed_at", "priority"])
+    return rows.set_index("eligible_minute")[[column, "observed_at", "source"]].reindex(grid)
+
+
 def causal_samples(exact, column, grid):
     if column not in exact or exact[column].dropna().empty:
         return pd.Series(np.nan, index=grid), pd.Series(pd.NaT, dtype="datetime64[ns, UTC]", index=grid)
@@ -104,31 +127,34 @@ def causal_samples(exact, column, grid):
     return rows[column].reindex(grid), rows["timestamp"].reindex(grid)
 
 
-def build_station(exact, station, grid, lookbacks, max_age, minute_max_age):
+def build_station(exact, station, grid, lookbacks, max_age, minute_max_age, *, reports=None):
     features = {}
     physical = ["temp_f", "dewpoint_f", "pressure_hpa", "wind_kt", "wind_from_deg", "rh_pct",
-                "gust_kt", "visibility_mi"]
+                "gust_kt", "visibility_mi", "precip_1min_in", "precip_1h_in"]
     samples = {}
-    for column in physical:
-        by_arrival, measured = causal_samples(exact, column, grid)
+    for column in [*physical, *CONTEXT_COLUMNS[1:]]:
+        stream = causal_report_samples(reports, column, grid) if reports is not None else None
+        by_arrival, measured = (stream[column], stream["observed_at"]) if stream is not None else causal_samples(exact, column, grid)
         age = (pd.Series(grid, index=grid) - measured.ffill()).dt.total_seconds() / 60
         limit = max_age
-        if column == "temp_f" and "temp_source" in exact:
-            source = measured.map(exact["temp_source"]).ffill()
-            limit = np.where(source.eq("iem_minute"), minute_max_age, max_age)
+        if column == "temp_f":
+            source = stream["source"].ffill() if stream is not None else measured.map(exact.get("temp_source", {})).ffill()
+            limit = np.where(source.isin(MINUTE_SOURCES), minute_max_age, max_age)
             features["temp_source"] = source.where(age.le(limit))
-        features[column] = by_arrival.ffill().where(age.le(limit)).astype("float32")
+            temp_measured = measured
+        if column == "precip_1min_in":
+            limit = minute_max_age
+        state = by_arrival.ffill().where(age.le(limit))
+        features[column] = state.astype("string" if column.startswith("skyc") else "float32")
         features[column + "_age_min"] = age.astype("float32")
-        samples[column] = by_arrival
+        samples[column] = by_arrival.where(~measured.duplicated())
     features["temp_missing"] = features["temp_f"].isna()
-    features["temp_observed_exactly"] = (
-        exact["temp_f"].reindex(grid).notna()
-        & exact.get("temp_f_available_at", pd.Series(pd.NaT, index=grid, dtype="datetime64[ns, UTC]"))
-        .reindex(grid).le(pd.Series(grid, index=grid))
-    )
+    features["temp_observed_exactly"] = temp_measured.eq(pd.Series(grid, index=grid))
     angle = np.deg2rad(features["wind_from_deg"])
     features["wind_u_mps"] = -features["wind_kt"] * 0.514444 * np.sin(angle)
     features["wind_v_mps"] = -features["wind_kt"] * 0.514444 * np.cos(angle)
+    for component in ("wind_u_mps", "wind_v_mps"):
+        features[component] = features[component].mask(features["wind_kt"].eq(0), 0)
     for width in lookbacks:
         for column in ("temp_f", "dewpoint_f", "pressure_hpa", "wind_kt"):
             features[f"{column}_change_{width}m"] = features[column] - features[column].shift(width)
@@ -142,17 +168,19 @@ def build_station(exact, station, grid, lookbacks, max_age, minute_max_age):
         temperature = features["temp_f"]
         features[f"temp_acceleration_{width}m"] = ((temperature - 2 * temperature.shift(width)
                                                    + temperature.shift(2 * width)) / width**2)
+        features[f"temp_ewm_{width}m"] = samples["temp_f"].ewm(halflife=width, ignore_na=False).mean().astype("float32")
     local = grid.tz_convert("America/New_York")
     phase = 2 * np.pi * (local.hour + local.minute / 60) / 24
     annual = 2 * np.pi * (local.dayofyear - 1) / 365.2425
     features["local_time_sin"], features["local_time_cos"] = np.sin(phase), np.cos(phase)
     features["season_sin"], features["season_cos"] = np.sin(annual), np.cos(annual)
     features["solar_elevation_deg"] = solar_elevation(grid, station.latitude, station.longitude)
+    features["daylight"] = features["solar_elevation_deg"] > -0.833
     if station.station == "KNYC":
         day = weather_day(grid)
-        # Archive receipt time is usually null. When present, avoid assigning a late previous-day reading.
-        measured = causal_samples(exact, "temp_f", grid)[1]
-        measurement_days = measured.dt.tz_convert("Etc/GMT+5").dt.strftime("%Y-%m-%d")
+        clock = grid.tz_convert("Etc/GMT+5")
+        features["minutes_to_climate_day_end"] = 1440 - clock.hour * 60 - clock.minute
+        measurement_days = temp_measured.dt.tz_convert("Etc/GMT+5").dt.strftime("%Y-%m-%d")
         eligible = samples["temp_f"].where(measurement_days.eq(day))
         features["running_max_f"] = eligible.groupby(day).cummax().groupby(day).ffill()
     result = pd.DataFrame(features, index=grid)
@@ -263,6 +291,16 @@ def build_daily_targets(lake, start, end):
             sampled_daily(lake, target, f"{first:%Y-%m}")
 
 
+def build_index_reconstruction(lake, config, start, end):
+    """Refresh only the optional NYC research index from exact IEM minutes."""
+    members = [station for station in config["stations"] if station != "KNYC"]
+    for first, last in months(start, end):
+        reports = read_observations(lake.root, members, first, last, ["temp_f"], sources=("iem_minute",))
+        index = reconstruction(reports, members, first, last)
+        if not index.empty:
+            lake.write(f"derived/index/reconstructed/month={first:%Y-%m}/rows.parquet", index, ["event_at", "method"])
+
+
 def build_features(lake, config, start, end, *, resolutions=None, materialize_edges=False, materialize_targets=False):
     metadata = pd.read_parquet(lake.root / "metadata/stations.parquet")
     edges = pd.read_parquet(lake.root / "metadata/edges.parquet")
@@ -275,12 +313,11 @@ def build_features(lake, config, start, end, *, resolutions=None, materialize_ed
     for first, last in months(start, end):
         from_date = first - pd.Timedelta(minutes=max(max(lookbacks), 120) + 90)
         to_date = last + pd.Timedelta(minutes=max(horizons)) + pd.Timedelta(hours=5)
-        rows = read_observations(lake.root, stations, from_date, to_date)
+        rows = read_observations(lake.root, stations, from_date, to_date, [*OBS_COLUMNS, *CONTEXT_COLUMNS])
         if rows.empty:
             continue
         day = f"{first:%Y-%m}"
-        exact = {station: exact_observations(rows, station) for station in stations}
-        target = exact["KNYC"]
+        target = exact_observations(rows, "KNYC", research_event_time=True)
         sampled_daily(lake, target, day)
         if materialize_targets:
             labels = analysis_targets(target, first, last, horizons)
@@ -295,8 +332,9 @@ def build_features(lake, config, start, end, *, resolutions=None, materialize_ed
             station_frames = {}
             folder = f"derived/observations/minutes={resolution}/month={day}"
             for station in metadata.itertuples(index=False):
-                full = build_station(exact[station.station], station, grid, lookbacks,
-                                     settings["temperature_max_age_minutes"], settings["minute_max_age_minutes"])
+                reports = station_reports(rows, station.station)
+                full = build_station(None, station, grid, lookbacks,
+                                     settings["temperature_max_age_minutes"], settings["minute_max_age_minutes"], reports=reports)
                 station_slice = full.loc[sampled].rename_axis("timestamp")
                 station_frames[station.station] = station_slice.copy()
                 lake.write(f"{folder}/station={station.station}/rows.parquet", station_slice.reset_index(),
@@ -329,8 +367,9 @@ def match_residuals(lake, start, end, *, tolerance_minutes=10):
         blocks = []
         columns = ["temp_f", "dewpoint_f", "rh_pct", "wind_kt", "wind_from_deg", "gust_kt", "pressure_hpa"]
         for station, group in forecasts.groupby("station"):
-            exact = exact_observations(observations, station, research_event_time=True)
-            observed = exact.reindex(columns=[*columns, "temp_source"]).dropna(subset=["temp_f"])
+            exact = exact_observations(observations, station)
+            observed = exact.reindex(columns=[*columns, "temp_source", "temp_f_available_at"]).dropna(subset=["temp_f"])
+            observed["temp_f_available_at"] = utc(observed["temp_f_available_at"])
             observed = observed.rename(columns=lambda c: "observed_" + c).reset_index(names="verifying_observed_at")
             aligned = pd.merge_asof(
                 group.sort_values("valid_at"), observed.sort_values("verifying_observed_at"),
@@ -339,6 +378,9 @@ def match_residuals(lake, start, end, *, tolerance_minutes=10):
             aligned["verification_offset_minutes"] = (
                 (aligned["verifying_observed_at"] - aligned["valid_at"]).dt.total_seconds() / 60
             )
+            aligned["temp_residual_available_at"] = aligned["observed_temp_f_available_at"].where(
+                aligned["observed_temp_f_available_at"].ge(aligned["valid_at"]), aligned["valid_at"]
+            ).where(aligned["verifying_observed_at"].notna() & aligned["init_at"].notna())
             if "temp_f" in aligned:
                 aligned["temp_error_f"] = aligned["temp_f"] - aligned["observed_temp_f"]
             for variable, observation, scale, offset in (

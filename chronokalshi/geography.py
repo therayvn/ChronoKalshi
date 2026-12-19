@@ -8,10 +8,12 @@ from pyproj import Geod, Transformer
 from shapely import LineString, Point, box
 from shapely.ops import transform, unary_union
 
-from .observations import IEM, NCEI
+from .observations import IEM, NCEI, run_jobs
 from .store import read_json
 
 GEOD = Geod(ellps="WGS84")
+IMPERVIOUS_LAYER = "Fractional-Impervious-Surface-Native_conus_year_data"
+IMPERVIOUS_WMS = f"https://www.mrlc.gov/geoserver/mrlc_{IMPERVIOUS_LAYER}/wms"
 
 
 def build_geography(lake, config, *, refresh=False, environmental=False):
@@ -49,6 +51,12 @@ def build_geography(lake, config, *, refresh=False, environmental=False):
         station_frame = annotate_coast(lake, station_frame, refresh)
         station_frame = annotate_landcover(lake, station_frame, refresh)
         station_frame = annotate_terrain(lake, station_frame, refresh)
+        previous = lake.root / "metadata/stations.parquet"
+        if previous.exists():
+            saved = pd.read_parquet(previous)
+            samples = [column for column in saved if column.startswith("impervious_")]
+            station_frame = station_frame.merge(saved[["station", "latitude", "longitude", *samples]],
+                                                on=["station", "latitude", "longitude"], how="left")
     else:
         previous = lake.root / "metadata/stations.parquet"
         if previous.exists():
@@ -69,6 +77,48 @@ def build_geography(lake, config, *, refresh=False, environmental=False):
         ))
     lake.write("metadata/edges.parquet", pd.DataFrame(edges), ["origin", "destination"], replace=True)
     return station_frame
+
+
+def ingest_impervious(lake, *, year=2021, refresh=False):
+    """Sample native NLCD percent imperviousness within 2 km of each station."""
+    location = "metadata/stations.parquet"
+    sites = pd.read_parquet(lake.root / location)
+    project = Transformer.from_crs(4326, 5070, always_xy=True)
+    samples = {}
+    size = 12
+
+    def collect(station, point, bounds, row_index, col_index):
+        params = dict(service="WMS", version="1.1.1", request="GetFeatureInfo", layers=IMPERVIOUS_LAYER,
+            query_layers=IMPERVIOUS_LAYER, styles="", srs="EPSG:5070", bbox=bounds, width=137, height=137,
+            x=col_index, y=row_index, format="image/png", info_format="application/json", time=f"{year}-01-01")
+        path, _ = lake.fetch("usgs_nlcd_impervious", IMPERVIOUS_WMS, params, ext="json", refresh=refresh, validate=read_json)
+        row = read_json(path).get("features", [])
+        value = row[0]["properties"].get("PALETTE_INDEX") if row else None
+        samples[station, point] = value / 100 if value is not None and 0 <= value <= 100 else np.nan
+
+    jobs = []
+    for station in sites.itertuples(index=False):
+        x, y = project.transform(station.longitude, station.latitude)
+        bounds = ",".join(f"{v:.3f}" for v in (x - 2055, y - 2055, x + 2055, y + 2055))
+        jobs.append((station.station, -1, bounds, 68, 68))
+        for point in range(size):
+            radius = 2000 * np.sqrt((point + .5) / size)
+            angle = point * np.pi * (3 - np.sqrt(5))
+            row = 68 - round(radius * np.sin(angle) / 30)
+            column = 68 + round(radius * np.cos(angle) / 30)
+            jobs.append((station.station, point, bounds, row, column))
+    failures = run_jobs(lake, "usgs_nlcd_impervious", jobs, collect, 4)
+    for index, station in sites.station.items():
+        values = np.array([samples.get((station, point), np.nan) for point in range(size)])
+        valid = values[np.isfinite(values)]
+        if len(valid) >= 9:
+            sites.loc[index, "impervious_fraction"] = valid.mean()
+            sites.loc[index, "impervious_fraction_center"] = samples.get((station, -1), np.nan)
+            sites.loc[index, "impervious_fraction_valid_points"] = len(valid)
+            sites.loc[index, "impervious_year"] = year
+            sites.loc[index, "impervious_source"] = "USGS Annual NLCD WMS, 12 candidate equal-area sample points within a 2 km radius"
+    lake.write(location, sites, ["station"], replace=True)
+    return failures
 
 
 def compare_noaa_metadata(lake, stations, refresh):

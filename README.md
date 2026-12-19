@@ -6,9 +6,12 @@ Open [01_weather_data_exploration.ipynb](01_weather_data_exploration.ipynb) for 
 
 ## Run the pipeline
 
+The executed [final readiness audit](02_final_data_readiness_audit.ipynb) covers KNYC across the six planned architectures. The [coverage and quality report](docs/readiness/data_quality_coverage.md), [feature registry](docs/readiness/feature_registry.csv), [model requirements](docs/readiness/model_requirements.csv), [historical-to-live matrix](docs/readiness/historical_live_compatibility.csv), and [usable periods](docs/readiness/usable_periods.csv) use the same audit snapshot. The monthly Parquet tables sit under `data/readiness/`. `data/readiness/examples/manifest.json` describes the actual-data fixtures and identifies their forecast runs. Fixture labels are stored separately from predictors.
+
 ```powershell
 python -m pip install -e .
 python -m chronokalshi geography --environmental
+python -m chronokalshi geography --impervious
 python -m chronokalshi observations minute
 python -m chronokalshi observations metar
 python -m chronokalshi observations ghcnh
@@ -19,9 +22,13 @@ python -m chronokalshi nwp single
 python -m chronokalshi kalshi inventory
 python -m chronokalshi kalshi details --series KXHIGHNY --start 2024-06-01 --end 2024-09-01
 python -m chronokalshi features --start 2024-06-01 --end 2024-09-01 --minutes 15 --edges --trajectories
+python -m chronokalshi features --index-only --start 2026-09-10 --end 2026-12-17
 python -m chronokalshi residuals --start 2024-06-01 --end 2024-09-01
 python -m chronokalshi report
 python -m chronokalshi notebook
+python -m chronokalshi readiness
+python -m chronokalshi verification --start 2024-01-01 --end 2026-12-18
+python -m chronokalshi notebook --path 02_final_data_readiness_audit.ipynb
 python -m unittest discover -s tests -v
 ```
 
@@ -33,6 +40,10 @@ Use the native HRRR Zarr archive for complete leads in each selected initializat
 python -m chronokalshi nwp hrrr-zarr --start 2024-07-01 --end 2024-07-03 --cycles 0
 python -m chronokalshi nwp hrrr-grib --start 2014-10-01 --end 2014-10-03 --cycles 0 --leads 1 6 12 --fields temperature_2m
 python -m chronokalshi nwp gefs --start 2024-07-01 --end 2024-07-02 --cycles 0 --leads 6 12 24 --fields temperature_2m
+python -m chronokalshi nwp single --models ifs --start 2024-07-03 --end 2024-08-01 --cycles 0 12 --fields temperature_2m dew_point_2m
+python -m chronokalshi observations minute --missing-months --start 2022-08-01 --end 2026-12-17
+python -m chronokalshi observations noaa-minute --missing-months --start 2022-08-01 --end 2026-12-17
+python -m chronokalshi kalshi details --series KXTEMPNYCHS --events KXTEMPNYCHS-26SEP1911 --start 2026-09-18 --end 2026-09-21
 ```
 
 On Windows, install ecCodes with a working native library for the GRIB commands. Set `ECCODES_DIR` to the ecCodes `Library` directory, and set `ECCODES_DEFINITION_PATH` if its definitions live outside the installation. The Zarr collector uses Numcodecs and reads only the chunks intersecting the requested point locations. The GRIB collector downloads selected indexed messages and extracts the nearest native cells.
@@ -54,6 +65,8 @@ The raw cache and normalized outputs are independent of Kalshi coverage. The wri
 
 ### Observations and settlement targets
 
+The direct NCEI adapter reads station files 6405 and 6406 into `source=noaa_asos_minute`. It checks the embedded UTC clock against local standard time, retains WBAN and page availability, and keeps the NOAA precipitation report in its own field. `--missing-months` targets months without an IEM partition. The readiness audit retains first and latest CLINYC versions and the version visible at market settlement when issue and settlement times are present. [NCEI native ASOS access](https://www.ncei.noaa.gov/products/land-based-station/automated-surface-weather-observing-systems)
+
 - IEM’s minute endpoint exposes native NCEI ASOS archive measurements. IEM’s separate hourly/special endpoint supplies genuine routine and special reports, including cloud layers, visibility, and reported weather where available. Local QC sets the bit corresponding to the order of `BOUNDS` in `observations.py` and nulls out-of-range values. Raw values and NOAA source and quality flags remain available. Report receipt timestamps are null when the archive omits them. [IEM minute ASOS](https://mesonet.agron.iastate.edu/request/asos/1min.phtml) · [IEM METAR](https://mesonet.agron.iastate.edu/request/download.phtml)
 - NOAA GHCN-hourly supplies additional harmonized hourly or synoptic measurements. The normalization preserves historical coordinates, measurement and source flags, and each upstream field. NOAA’s GHCN-Daily maximum is a separate climatological series. The Central Park site moved from the Arsenal Building to the Belvedere Castle location in 1920. NWS commissioned ASOS in 1995 and locates the wind equipment separately. [NOAA GHCNh](https://www.ncei.noaa.gov/products/global-historical-climatology-network-hourly) · [NWS Central Park station history](https://www.weather.gov/okx/CentralParkHistorical?os=vb_) · [NWS instrumentation history](https://www.weather.gov/media/coop/newsletter/19coop-spring.pdf#page=4)
 - Native observation columns preserve temperature and dew point in °F, wind in knots, wind-from direction in degrees, visibility in miles, precipitation in inches, sea-level pressure in hPa, and station and altimeter pressure in inches of mercury. Estimated minute RH is the Magnus-formula value from temperature and dew point. Visibility coefficients from the native format retain their source field names. Minute cloud coverage comes from other reports when available.
@@ -73,12 +86,20 @@ The collector pages both market and trade tiers and retains the market rule text
 
 ### Features and geography
 
-Station features are computed from eligible observations at or before each grid time. Temperature state carries a source tag and sample age. Native temperature state expires after five minutes and METAR state after 75 minutes by default. Rolling statistics count imported observations on their available minute, with trailing windows up to 48 hours. Other columns identify missing data and exact samples. Supervised labels use exact observed endpoints at 5 minutes through 24 hours and preserve a common base timestamp for future trajectory work.
+Station features are computed from eligible observations at or before each grid time. Temperature state carries a source tag and sample age. Native temperature state expires after five minutes and METAR state after 75 minutes by default. When sources report the same observation time, source priority applies as each report becomes eligible. Rolling statistics count actual arrivals on the available minute, with trailing windows up to 72 hours. Other columns identify missing data and exact samples. Supervised labels use exact observed endpoints at 5 minutes through 24 hours and preserve a common base timestamp for future trajectory work.
+
+### KNYC forecast verification schedule
+
+The forecast target is the KNYC daily high for a named settlement date. Use 9 p.m. Eastern on the prior calendar day, then 8 a.m. Eastern and every hour through the last checkpoint before the climate day ends. The same checkpoint ledger carries every five-minute issue from 8 a.m. onward. `score_hourly` selects the initial evaluation subset. `issue_at` is stored in UTC, and the `day` and `issue_at` pair identifies a forecast. During daylight saving time, the fixed UTC−05 climate day closes at 1 a.m. Eastern on the following calendar date.
+
+Keep input generation at five-minute cadence (`features --minutes 5`) for both evaluation schedules. The verification ledger records station freshness using archived native temperatures observed within five minutes and eligible by the cutoff. Receipt timing uses event time where the archive omits receipt. The daily label table contains CLI, Kalshi settlement, and the first native KNYC report that matched the final CLI high when observed in the archive. That match is a retrospective diagnostic. Keep the scheduled checkpoints before and after it so a known future maximum cannot select which forecasts get scored.
+
+Evaluate on whole target days in chronological order and use training labels published before the first held-out issuance. Report probability scores separately for the prior evening, 8 a.m., and each hourly cutoff. Future Kalshi comparisons can use the same five-minute keys and a price observed at or before each cutoff while the relevant contract is open. The `verification` command checks historical coverage and saves the checkpoint ledger, separate daily labels, and hourly counts beneath `data/readiness/verification/`.
 
 The directed station graph uses east and north displacements, WGS84 distance and bearing, and elevation differences. Dynamic edges project wind flowing **toward** the destination, with advection time available for projected speeds of at least 0.5 m/s. Regional temperature gradients are descriptive spatial slopes across station locations. WorldCover built-up fraction is a proxy for impervious area. Water fractions in 2 km sectors and a broad coastline bearing characterize exposure. Natural Earth coastline resolution limits the interpretation of local estuary distances. Terrain features sample neighborhood elevations on a 3×3 grid. [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access) · [Natural Earth coastline](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-coastline/) · [Open-Meteo elevation](https://open-meteo.com/en/docs/elevation-api)
 
 The station table carries both IEM and GHCN-Daily inventory coordinates and elevations where available. The point queries and station graph use IEM coordinates and elevations. [NOAA GHCN-Daily station inventory](https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt)
 
-The fractional-impervious tile download requires a requester-pays AWS account. The public MRLC coverage service failed during its TLS handshake in this session. The environmental table uses the measured WorldCover built-up land fraction as the impervious-surface proxy. [USGS Annual NLCD access](https://www.usgs.gov/centers/eros/science/annual-nlcd-data-access)
+The audit adds a 2021 annual NLCD impervious estimate from up to 12 public USGS point samples within 2 km of each station. The `impervious_fraction_valid_points` field records support. WorldCover built-up fraction is separately available as a land-cover proxy. [USGS Annual NLCD access](https://www.usgs.gov/centers/eros/science/annual-nlcd-data-access)
 
 © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.

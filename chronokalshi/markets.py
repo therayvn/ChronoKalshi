@@ -11,6 +11,7 @@ from .store import read_json, utc
 KALSHI = "https://external-api.kalshi.com/trade-api/v2"
 SOURCE = "kalshi"
 INDEX_SERIES = "KXTEMPNYCHS"
+HOURLY_REFERENCE_SERIES = {"KXTEMPNYCH", INDEX_SERIES}
 DAILY_SERIES = {"KXHIGHNY", "HIGHNY"}
 MARKET_TIMES = [
     "created_time", "open_time", "close_time", "expiration_time", "expected_expiration_time",
@@ -173,7 +174,7 @@ def candle_frame(rows, market, series, fetched, interval):
 
 
 def ingest_market_details(lake, config, series_list=None, *, start=None, end=None, refresh=False,
-                          trades=True, candles=True, interval=1):
+                          trades=True, candles=True, interval=1, event_tickers=None):
     settings = config["kalshi"]
     start, end = utc(start or settings["start"]), utc(end or settings["end"])
     cutoff, _ = api(lake, "/historical/cutoff", refresh=True)
@@ -261,6 +262,8 @@ def ingest_market_details(lake, config, series_list=None, *, start=None, end=Non
             continue
         frame = pd.read_parquet(path)
         frame = frame.loc[frame["open_time"].lt(end) & frame["close_time"].ge(start)]
+        if event_tickers:
+            frame = frame.loc[frame.event_ticker.isin(event_tickers)]
         for event, group in frame.sort_values("close_time", ascending=False).groupby("event_ticker", sort=False):
             jobs.append((series, event, group))
     return run_jobs(lake, SOURCE, jobs, collect, settings["workers"])
@@ -268,7 +271,7 @@ def ingest_market_details(lake, config, series_list=None, *, start=None, end=Non
 
 def settlement_values(lake):
     """Extract contract-reported underlying values with event-level consensus."""
-    for series in sorted(DAILY_SERIES | {INDEX_SERIES}):
+    for series in sorted(DAILY_SERIES | HOURLY_REFERENCE_SERIES):
         path = lake.root / f"normalized/kalshi/markets/series={series}/rows.parquet"
         if not path.exists():
             continue
@@ -291,8 +294,10 @@ def settlement_values(lake):
                 settlement_at=group["settlement_ts"].min(), ingested_at=group["ingested_at"].max(),
                 available_market_count=len(group), contract_terms_url=row["contract_terms_url"],
                 source="kalshi_contract_expiration_value", rules_primary=row["rules_primary"],
+                reference_provider={"KXTEMPNYCH": "contract-listed AccuWeather point",
+                                    INDEX_SERIES: "contract-listed NYC Weather Index"}.get(series, "contract-listed climate source"),
             ))
         if pieces:
-            table = "official_index" if series == INDEX_SERIES else "settled_daily_max"
+            table = "official_index" if series in HOURLY_REFERENCE_SERIES else "settled_daily_max"
             lake.write(f"normalized/kalshi/{table}/series={series}/rows.parquet",
                        pd.DataFrame(pieces), ["event_ticker"], replace=True)

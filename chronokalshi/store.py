@@ -114,9 +114,14 @@ class Lake:
                         return None, None
                     response.raise_for_status()
                     if headers and "Range" in headers:
-                        expected = headers["Range"].replace("=", " ") + "/"
+                        first, last = headers["Range"].removeprefix("bytes=").split("-", 1)
                         received = response.headers.get("Content-Range", "")
-                        if response.status_code != 206 or not received.startswith(expected):
+                        expected = f"bytes {first}-{last}" + ("/" if last else "")
+                        valid = received.startswith(expected)
+                        if valid and not last:
+                            actual, _, size = received[len(expected):].partition("/")
+                            valid = actual.isdigit() and size.isdigit() and int(actual) + 1 == int(size)
+                        if response.status_code != 206 or not valid:
                             raise ValueError(f"Unexpected byte range {received!r} for {request.url}")
                     def save(staging):
                         with staging.open("wb") as output:
@@ -200,7 +205,7 @@ class Lake:
                 self.log("failed", source=source, url=url, error=str(error))
                 raise
 
-    def write(self, relative, frame, keys, *, replace=False, coalesce=False):
+    def write(self, relative, frame, keys, *, replace=False, coalesce=False, merge_json=()):
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         if any(name not in frame or frame[name].isna().any() for name in keys):
@@ -209,7 +214,22 @@ class Lake:
             if path.exists() and not replace:
                 frame = pd.concat([pd.read_parquet(path), frame], ignore_index=True)
             if coalesce:
-                frame = frame.groupby(keys, sort=False, as_index=False).last()
+                grouped = frame.groupby(keys, sort=False, as_index=False)
+                result = grouped.last()
+                duplicates = frame.loc[frame.duplicated(keys, keep=False)]
+                for column in merge_json:
+                    if column not in duplicates or duplicates.empty:
+                        continue
+                    def merge(values):
+                        fields = {}
+                        for value in values.dropna().unique():
+                            fields.update({key: val for key, val in json.loads(value).items() if val is not None})
+                        return json.dumps(fields, sort_keys=True) if fields else None
+                    merged = duplicates.groupby(keys, sort=False)[column].agg(merge).dropna()
+                    indexed = result.set_index(keys)
+                    indexed.loc[merged.index, column] = merged
+                    result = indexed.reset_index()
+                frame = result
             else:
                 frame = frame.drop_duplicates(keys, keep="last")
             frame = frame.sort_values(keys, kind="stable")

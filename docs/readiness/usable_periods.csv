@@ -1,0 +1,75 @@
+stage,combination,first,last,active_months,longest_start,longest_end,longest_months,samples
+A,native 1m / KNYC-only masked,2000-01,2026-12,308,2000-01,2009-10,118,10742236
+A,native 1m / nine stations masked,2005-03,2026-12,192,2006-01,2008-11,35,3752605
+A,native 1m / nine stations complete,2005-03,2026-12,181,2006-01,2008-09,33,2425906
+A,native 5m / KNYC-only masked,2000-01,2026-12,308,2000-01,2009-10,118,2156836
+A,native 5m / nine stations masked,2005-03,2026-12,192,2006-01,2008-11,35,756944
+A,native 5m / nine stations complete,2005-03,2026-12,189,2006-01,2008-09,33,547123
+A,native 15m / KNYC-only masked,2000-01,2026-12,308,2000-01,2009-10,118,722644
+A,native 15m / nine stations masked,2005-03,2026-12,192,2006-01,2008-11,35,254372
+A,native 15m / nine stations complete,2005-03,2026-12,189,2006-01,2008-09,33,210334
+A,native 30m / KNYC-only masked,2000-01,2026-12,308,2000-01,2009-10,118,365110
+A,native 30m / nine stations masked,2005-03,2026-12,193,2005-03,2008-11,45,131604
+A,native 30m / nine stations complete,2005-03,2026-12,190,2005-03,2008-09,43,115702
+A,native 60m / KNYC-only masked,2000-01,2026-12,308,2000-01,2009-10,118,185809
+A,native 60m / nine stations masked,2005-03,2026-12,196,2005-03,2009-07,53,69385
+A,native 60m / nine stations complete,2005-03,2026-12,192,2005-03,2008-09,43,63538
+A,routine 60m / KNYC-only masked,1943-12,2026-12,402,1995-11,2026-12,374,288730
+A,routine 60m / nine stations masked,1999-07,2026-12,319,1999-07,2024-01,295,217429
+A,routine 60m / nine stations complete,1999-07,2026-12,319,1999-07,2024-01,295,204034
+A,routine+GHCNh 60m / KNYC-only masked,1943-12,2026-12,402,1995-11,2026-12,374,289010
+A,routine+GHCNh 60m / nine stations masked,1999-07,2026-12,330,1999-07,2026-12,330,233619
+A,routine+GHCNh 60m / nine stations complete,1999-07,2026-12,330,1999-07,2026-12,330,226733
+A,native hourly + CLI daily label,2005-03,2026-12,177,2006-01,2008-09,33,2966
+A,native hourly + Kalshi settlement label,2021-10,2026-12,43,2022-10,2023-10,13,452
+A,routine hourly + CLI daily label,2002-01,2026-12,288,2002-01,2023-12,264,8231
+A,routine hourly + Kalshi settlement label,2021-08,2026-12,53,2021-08,2023-12,29,1447
+A,routine+GHCNh hourly + CLI daily label,2002-01,2026-12,300,2002-01,2026-12,300,8879
+A,routine+GHCNh hourly + Kalshi settlement label,2021-08,2026-12,65,2021-08,2026-12,65,1837
+B,noaa_gefs_grib/gefs + ASOS verification,2020-10,2026-12,3,2024-07,2024-07,1,2286
+B,"noaa_gefs_grib/gefs + ASOS verification, known initialization",2020-10,2026-12,3,2024-07,2024-07,1,2286
+B,noaa_hrrr_grib/hrrr + ASOS verification,2014-10,2018-07,23,2014-10,2014-11,2,621
+B,"noaa_hrrr_grib/hrrr + ASOS verification, known initialization",2014-10,2018-07,23,2014-10,2014-11,2,621
+B,noaa_hrrr_zarr/hrrr + ASOS verification,2018-08,2026-11,56,2022-12,2023-07,8,40360
+B,"noaa_hrrr_zarr/hrrr + ASOS verification, known initialization",2018-08,2026-11,56,2022-12,2023-07,8,40360
+B,open_meteo_history/gfs + ASOS verification,2021-03,2026-12,70,2021-03,2026-12,70,452101
+B,"open_meteo_history/gfs + ASOS verification, known initialization",,,0,,,0,0
+B,open_meteo_history/hrrr + ASOS verification,2022-01,2026-12,60,2022-01,2026-12,60,390869
+B,"open_meteo_history/hrrr + ASOS verification, known initialization",,,0,,,0,0
+B,open_meteo_history/ifs + ASOS verification,2022-01,2026-12,60,2022-01,2026-12,60,390869
+B,"open_meteo_history/ifs + ASOS verification, known initialization",,,0,,,0,0
+B,open_meteo_history/rrfs + ASOS verification,2026-09,2026-12,4,2026-09,2026-12,4,16518
+B,"open_meteo_history/rrfs + ASOS verification, known initialization",,,0,,,0,0
+B,open_meteo_single/gfs + ASOS verification,2026-10,2026-12,2,2026-12,2026-12,1,35500
+B,"open_meteo_single/gfs + ASOS verification, known initialization",2026-10,2026-12,2,2026-12,2026-12,1,35500
+B,open_meteo_single/ifs + ASOS verification,2024-07,2024-08,2,2024-07,2024-08,2,93744
+B,"open_meteo_single/ifs + ASOS verification, known initialization",2024-07,2024-08,2,2024-07,2024-08,2,93744
+B,open_meteo_single/rrfs + ASOS verification,2026-12,2026-12,1,2026-12,2026-12,1,18360
+B,"open_meteo_single/rrfs + ASOS verification, known initialization",2026-12,2026-12,1,2026-12,2026-12,1,18360
+B,"noaa_gefs_grib/gefs + noaa_hrrr_zarr/hrrr / ≥6-hour forecasts, same station and valid time",2024-07,2024-07,1,2024-07,2024-07,1,108
+B,"noaa_gefs_grib/gefs + open_meteo_single/gfs / ≥6-hour forecasts, same station and valid time",2026-12,2026-12,1,2026-12,2026-12,1,9
+B,"noaa_gefs_grib/gefs + open_meteo_single/ifs / ≥6-hour forecasts, same station and valid time",2024-07,2024-07,1,2024-07,2024-07,1,108
+B,"noaa_gefs_grib/gefs + open_meteo_single/rrfs / ≥6-hour forecasts, same station and valid time",2026-12,2026-12,1,2026-12,2026-12,1,9
+B,"noaa_hrrr_zarr/hrrr + open_meteo_single/ifs / ≥6-hour forecasts, same station and valid time",2024-07,2024-08,2,2024-07,2024-08,2,5562
+B,"open_meteo_single/gfs + open_meteo_single/rrfs / ≥6-hour forecasts, same station and valid time",2026-12,2026-12,1,2026-12,2026-12,1,3195
+C,noaa_gefs_grib/gefs + KNYC history + CLI daily label,,,0,,,0,0
+C,noaa_gefs_grib/gefs + nine-station history + CLI daily label,,,0,,,0,0
+C,noaa_gefs_grib/gefs + nine-station history + Kalshi settlement,,,0,,,0,0
+C,noaa_gefs_grib/gefs + nine-station history + Kalshi settlement and synchronized quotes by issue,,,0,,,0,0
+C,noaa_hrrr_zarr/hrrr + KNYC history + CLI daily label,2018-08,2026-11,53,2024-05,2024-09,5,82
+C,noaa_hrrr_zarr/hrrr + nine-station history + CLI daily label,2018-08,2026-11,51,2024-05,2024-09,5,80
+C,noaa_hrrr_zarr/hrrr + nine-station history + Kalshi settlement,2021-08,2026-11,32,2024-05,2024-09,5,61
+C,noaa_hrrr_zarr/hrrr + nine-station history + Kalshi settlement and synchronized quotes by issue,2022-06,2026-09,21,2024-05,2024-09,5,39
+C,open_meteo_single/gfs + KNYC history + CLI daily label,2026-10,2026-12,2,2026-12,2026-12,1,23
+C,open_meteo_single/gfs + nine-station history + CLI daily label,2026-10,2026-12,2,2026-12,2026-12,1,23
+C,open_meteo_single/gfs + nine-station history + Kalshi settlement,2026-10,2026-12,2,2026-12,2026-12,1,23
+C,open_meteo_single/gfs + nine-station history + Kalshi settlement and synchronized quotes by issue,2026-10,2026-10,1,2026-10,2026-10,1,6
+C,open_meteo_single/ifs + KNYC history + CLI daily label,2024-07,2024-08,2,2024-07,2024-08,2,37
+C,open_meteo_single/ifs + nine-station history + CLI daily label,2024-07,2024-08,2,2024-07,2024-08,2,37
+C,open_meteo_single/ifs + nine-station history + Kalshi settlement,2024-07,2024-08,2,2024-07,2024-08,2,37
+C,open_meteo_single/ifs + nine-station history + Kalshi settlement and synchronized quotes by issue,2024-07,2024-08,2,2024-07,2024-08,2,26
+C,open_meteo_single/rrfs + KNYC history + CLI daily label,2026-12,2026-12,1,2026-12,2026-12,1,14
+C,open_meteo_single/rrfs + nine-station history + CLI daily label,2026-12,2026-12,1,2026-12,2026-12,1,14
+C,open_meteo_single/rrfs + nine-station history + Kalshi settlement,2026-12,2026-12,1,2026-12,2026-12,1,14
+C,open_meteo_single/rrfs + nine-station history + Kalshi settlement and synchronized quotes by issue,,,0,,,0,0
+C,Out-of-fold station forecasts + KNYC,,,0,,,0,0

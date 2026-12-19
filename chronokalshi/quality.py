@@ -5,10 +5,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
+from pyarrow import ArrowInvalid
 import pyarrow.parquet as pq
 
-from .features import OBS_COLUMNS
+from .features import MINUTE_SOURCES, OBS_COLUMNS
 from .store import atomic, months, set_range, utcnow
 
 TIME_FIELDS = {
@@ -18,8 +20,9 @@ TIME_FIELDS = {
     "reconstructed": "event_at", "trajectories": "observed_at", "sampled_daily": "day",
     "nwp_residuals": "valid_at", "nwp_ensemble": "valid_at",
 }
-OBS_AUDIT = [*OBS_COLUMNS, "altimeter_inhg", "slp_hpa", "skyc1", "skyl1", "wxcodes", "ptype",
-             "metar", "received_at", "qc_flags"]
+OBS_AUDIT = [*OBS_COLUMNS, "precip_1h_in", "vis1_coeff", "vis1_nd", "skyc1", "skyl1", "skyc2", "skyl2",
+             "skyc3", "skyl3", "skyc4", "skyl4", "ceiling_height", "sky_cover_layer_1", "precipitation",
+             "wxcodes", "ptype", "metar", "received_at", "qc_flags"]
 
 
 def key_parts(path):
@@ -105,7 +108,14 @@ def audit(lake, *, full=False):
                         variable_counts.extend(old_nwp.get(path_key, []))
                     continue
             field = TIME_FIELDS.get(table, "timestamp")
-            pq_file = pq.ParquetFile(path)
+            try:
+                pq_file = pq.ParquetFile(path)
+            except (ArrowInvalid, OSError) as error:
+                inventory.append(dict(path=path_key, layer=directory, table=table, source=parts.get("source"),
+                    station=parts.get("station"), model=parts.get("model"), series=parts.get("series"),
+                    month=parts.get("month"), rows=0, bytes=info.st_size, mtime_ns=info.st_mtime_ns,
+                    first=None, last=None, timestamps_present=0, inconsistent_rows=None, read_error=str(error)))
+                continue
             lower, upper, present = parquet_stats(pq_file, field)
             count = pq_file.metadata.num_rows
             inventory.append(dict(
@@ -143,7 +153,7 @@ def audit(lake, *, full=False):
             cols = [c for c in sorted(set(OBS_AUDIT + ["observed_at", "record_id", "station"]))
                     if c in pq_file.schema_arrow.names]
             frame = pq_file.read(columns=cols).to_pandas()
-            minute = parts["source"] == "iem_minute"
+            minute = parts["source"] in MINUTE_SOURCES
             start = pd.Timestamp(parts["month"] + "-01", tz="UTC")
             stop = start + pd.offsets.MonthBegin()
             invalid = (
@@ -156,13 +166,21 @@ def audit(lake, *, full=False):
             inventory[-1]["inconsistent_rows"] = int(invalid.sum())
             expected = int((stop - start).total_seconds() / 60) if minute else None
             flags = int(frame["qc_flags"].fillna(0).ne(0).sum()) if "qc_flags" in frame else None
-            for variable in sorted(set(OBS_AUDIT) - {"qc_flags"}):
-                selected = frame.loc[frame[variable].notna(), "observed_at"] if variable in frame else frame["observed_at"].iloc[:0]
+            observed = pd.DatetimeIndex(frame.observed_at).as_unit("ns")
+            timestamps = observed.asi8
+            timestamp_unique = observed.is_unique
+            observation_fields = sorted(set(OBS_AUDIT) - {"qc_flags"})
+            available = frame.reindex(columns=observation_fields).notna().to_numpy()
+            for index, variable in enumerate(observation_fields):
+                selected = timestamps[available[:, index]]
+                valid = selected[selected != np.iinfo(np.int64).min]
+                earliest, latest = (pd.Timestamp(valid.min(), tz="UTC"), pd.Timestamp(valid.max(), tz="UTC")) if len(valid) else (pd.NaT, pd.NaT)
                 obs_quality.append(dict(
                     source=parts["source"], station=parts["station"], month=parts["month"],
-                    variable=variable, rows=count, nonnull_rows=len(selected), valid_timestamps=selected.nunique(),
+                    variable=variable, rows=count, nonnull_rows=len(selected),
+                    valid_timestamps=len(valid) if timestamp_unique else len(np.unique(valid)),
                     expected_native_minutes=expected, locally_flagged_rows=flags,
-                    first=selected.min(), last=selected.max(), column_in_source=variable in frame,
+                    first=earliest, last=latest, column_in_source=variable in frame,
                 ))
             if minute:
                 complete = frame.loc[frame["temp_f"].notna(), "observed_at"].drop_duplicates()

@@ -119,7 +119,7 @@ def partitions(lake, frame, source):
         )
 
 
-def ingest_asos(lake, config, stations, kind, *, start=None, end=None, refresh=False):
+def ingest_asos(lake, config, stations, kind, *, start=None, end=None, refresh=False, missing_months=False):
     spec = config["observations"][kind]
     source = f"iem_{kind}"
     metadata = pd.read_parquet(lake.root / "metadata/stations.parquet").set_index("station")
@@ -129,7 +129,11 @@ def ingest_asos(lake, config, stations, kind, *, start=None, end=None, refresh=F
         if kind == "metar":
             first = max(first, str(metadata.loc[station, "archive_begin"]))
         intervals = list(months(start or first, end or last))
-        if kind == "metar":
+        if missing_months:
+            intervals = [(a, b) for a, b in intervals if not (
+                lake.root / f"normalized/observations/source={source}/station={station}/month={a:%Y-%m}/rows.parquet"
+            ).exists()]
+        elif kind == "metar":
             years = {}
             for a, b in intervals:
                 years.setdefault(a.year, []).append((a, b))
@@ -166,6 +170,8 @@ def ingest_asos(lake, config, stations, kind, *, start=None, end=None, refresh=F
         lake.checkpoint(source, key, rows=len(frame), station=station, start=a, end=b)
 
     workers = spec.get("workers", config["lake"]["workers"])
+    if missing_months:
+        workers = min(workers, 3)
     return run_jobs(lake, source, jobs, download, workers)
 
 
