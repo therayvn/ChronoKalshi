@@ -1,0 +1,82 @@
+[lake]
+root = "data"
+workers = 6
+
+[stations]
+KNYC = {network = "NY_ASOS", setting = "urban park", group = "urban", exposure = "inland"}
+KLGA = {network = "NY_ASOS", setting = "urban waterfront airport", group = "urban", exposure = "coastal"}
+KEWR = {network = "NJ_ASOS", setting = "urban estuary airport", group = "urban", exposure = "coastal"}
+KTEB = {network = "NJ_ASOS", setting = "urban meadowlands airport", group = "urban", exposure = "inland"}
+KCDW = {network = "NJ_ASOS", setting = "suburban airport", group = "suburban", exposure = "inland"}
+KHPN = {network = "NY_ASOS", setting = "suburban upland airport", group = "suburban", exposure = "inland"}
+KFRG = {network = "NY_ASOS", setting = "suburban Long Island airport", group = "suburban", exposure = "coastal"}
+KSMQ = {network = "NJ_ASOS", setting = "rural inland airport", group = "rural", exposure = "inland"}
+KISP = {network = "NY_ASOS", setting = "suburban Long Island airport", group = "suburban", exposure = "coastal"}
+
+[observations.minute]
+start = "2000-01-01"
+end = "2026-12-17"
+variables = "tmpf,dwpf,sknt,drct,gust_drct,gust_sknt,vis1_coeff,vis1_nd,vis2_coeff,vis2_nd,vis3_coeff,vis3_nd,ptype,precip,pres1,pres2,pres3"
+request_months = 1
+
+[observations.metar]
+start = "1930-01-01"
+end = "2026-12-17"
+
+[observations.ghcn]
+start = "1869-01-01"
+end = "2026-12-17"
+
+[observations.ghcnh]
+start = "1900-01-01"
+end = "2026-12-17"
+
+[observations.cli]
+start = "2000-01-01"
+end = "2026-12-17"
+
+[nwp]
+variables = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,shortwave_radiation,terrestrial_radiation,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,boundary_layer_height,soil_temperature_0cm,soil_moisture_0_to_1cm,snow_depth,precipitation,snowfall,temperature_850hPa,wind_speed_850hPa,wind_direction_850hPa"
+start = "2022-01-01"
+end = "2026-12-17"
+chunk_months = 3
+
+[nwp.models]
+hrrr = {api_model = "gfs_hrrr"}
+gfs = {api_model = "gfs_global", start = "2021-03-01"}
+ifs = {api_model = "ecmwf_ifs"}
+rrfs = {api_model = "ncep_rrfs_conus", start = "2026-09-29"}
+gefs_mean = {api_model = "ncep_gefs025_ensemble_mean", start = "2024-01-01"}
+
+[nwp.single]
+ifs = {api_model = "ecmwf_ifs", runs = ["2024-07-01T00:00", "2024-07-01T12:00", "2024-07-02T00:00", "2024-07-02T12:00"]}
+gfs = {api_model = "gfs_global", runs = ["2026-10-05T00:00", "2026-10-05T12:00", "2026-10-06T00:00"]}
+rrfs = {api_model = "ncep_rrfs_conus", runs = ["2026-12-10T00:00", "2026-12-10T12:00", "2026-12-11T00:00"]}
+
+[nwp.hrrr]
+start = "2014-09-30"
+end = "2026-12-17"
+cycles = [0, 12]
+leads = [1, 3, 6, 12, 18, 24]
+stride_days = 1
+
+[kalshi]
+start = "2021-01-01"
+end = "2026-12-19"
+workers = 5
+series = ["KXHIGHNY", "KXTEMPNYCHS", "KXTEMPNYCH", "HIGHNY", "KXHIGHNYD", "KXLOWTNYC", "KXLOWNY", "KXLOWNYC", "KXMINNYC", "MINNYC", "KXWEEKHTNYC", "KXHIGHTEWR", "KXLOWTEWR", "KXCDDLGA", "KXHDDLGA", "KXYEARLOWNYC"]
+
+[nwp.gefs]
+start = "2020-09-23"
+end = "2026-12-17"
+cycles = [0]
+leads = [6, 12, 24]
+members = ["c00", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12", "p13", "p14", "p15", "p16", "p17", "p18", "p19", "p20", "p21", "p22", "p23", "p24", "p25", "p26", "p27", "p28", "p29", "p30"]
+stride_days = 1
+
+[features]
+resolutions_minutes = [1, 5, 15, 60]
+lookbacks_minutes = [5, 15, 30, 60, 120, 180, 360, 720, 1440, 2880]
+horizons_minutes = [5, 15, 30, 60, 120, 180, 360, 720, 1440]
+temperature_max_age_minutes = 75
+minute_max_age_minutes = 5

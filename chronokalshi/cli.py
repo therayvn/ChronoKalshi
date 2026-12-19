@@ -1,0 +1,155 @@
+"""Batch entry points for acquisition, feature generation, and validation."""
+
+import argparse
+import logging
+import tomllib
+from pathlib import Path
+
+from .features import build_daily_targets, build_features, match_residuals
+from .geography import build_geography
+from .hrrr_zarr import ingest_zarr
+from .markets import ingest_market_details, inventory, reindex_contracts, settlement_values
+from .nwp import ingest_grib, ingest_open_meteo
+from .observations import ingest_asos, ingest_daily, ingest_ghcnh
+from .quality import report
+from .store import Lake
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="chronokalshi")
+    root.add_argument("--config", type=Path, default=Path("config/history.toml"))
+    root.add_argument("--lake", type=Path)
+    commands = root.add_subparsers(dest="command", required=True)
+    geo = commands.add_parser("geography", help="Verify station metadata and compute directed edges")
+    geo.add_argument("--environmental", action="store_true")
+    geo.add_argument("--refresh", action="store_true")
+
+    def add_dates(command, *, required=False):
+        command.add_argument("--start", required=required)
+        command.add_argument("--end", required=required)
+
+    def archive(name, help_text):
+        command = commands.add_parser(name, help=help_text)
+        add_dates(command)
+        command.add_argument("--stations", nargs="+")
+        command.add_argument("--refresh", action="store_true")
+        return command
+
+    obs = archive("observations", "Download minute ASOS, METAR/SPECI, or official daily reports")
+    obs.add_argument("source", choices=["minute", "metar", "cli", "ghcn", "ghcnh"])
+    nwp = archive("nwp", "Download archived weather forecasts at station locations")
+    nwp.add_argument("source", choices=["stitched", "single", "hrrr-zarr", "hrrr-grib", "gefs"])
+    nwp.add_argument("--models", nargs="+")
+    nwp.add_argument("--stride", type=int)
+    nwp.add_argument("--fields", nargs="+")
+    nwp.add_argument("--cycles", nargs="+", type=int)
+    nwp.add_argument("--leads", nargs="+", type=int)
+    nwp.add_argument("--members", nargs="+")
+
+    kalshi = commands.add_parser("kalshi", help="Download public contract metadata and market history")
+    add_dates(kalshi)
+    kalshi.add_argument("mode", choices=["inventory", "details", "settlement", "reindex"])
+    kalshi.add_argument("--series", nargs="+")
+    kalshi.add_argument("--period", type=int, default=1, choices=[1, 60, 1440])
+    kalshi.add_argument("--only", choices=["trades", "candles"])
+    kalshi.add_argument("--refresh", action="store_true")
+
+    features = commands.add_parser("features", help="Generate features, labels, and sampled daily maxima")
+    add_dates(features, required=True)
+    features.add_argument("--minutes", type=int, nargs="+")
+    features.add_argument("--edges", action="store_true")
+    features.add_argument("--trajectories", action="store_true")
+    features.add_argument("--daily-only", action="store_true")
+    residuals = commands.add_parser("residuals", help="Match archived forecasts to verifying observations")
+    add_dates(residuals, required=True)
+    residuals.add_argument("--tolerance-minutes", type=int, default=10)
+    audit = commands.add_parser("report", help="Measure dataset coverage and generate the quality report")
+    audit.add_argument("--output", type=Path, default=Path("docs/data_availability.md"))
+    audit.add_argument("--full", action="store_true", help="Recheck all partitions instead of using unchanged audit entries")
+    notebook = commands.add_parser("notebook", help="Execute the exploration notebook against the local lake")
+    notebook.add_argument("--path", type=Path, default=Path("01_weather_data_exploration.ipynb"))
+    notebook.add_argument("--output", type=Path)
+    notebook.add_argument("--timeout", type=int, default=300)
+    return root
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    with args.config.open("rb") as input_file:
+        config = tomllib.load(input_file)
+    lake = Lake(args.lake or config["lake"]["root"])
+    command = args.command
+    failures = 0
+    if command == "geography":
+        build_geography(lake, config, refresh=args.refresh, environmental=args.environmental)
+    elif command in ("observations", "nwp"):
+        stations = getattr(args, "stations", None) or list(config["stations"])
+        if set(stations) - set(config["stations"]):
+            raise ValueError("Unknown station identifier in --stations")
+        period = dict(start=args.start, end=args.end, refresh=args.refresh)
+        if command == "observations":
+            if args.source in {"cli", "ghcn"}:
+                failures = ingest_daily(lake, config, args.source, **period)
+            elif args.source == "ghcnh":
+                failures = ingest_ghcnh(lake, config, stations, **period)
+            else:
+                failures = ingest_asos(lake, config, stations, args.source, **period)
+        elif args.source in {"stitched", "single"}:
+            failures = ingest_open_meteo(lake, config, stations, **period, only=args.models,
+                                         single=args.source == "single")
+        elif args.source == "hrrr-zarr":
+            failures = ingest_zarr(
+                lake, config, stations, start=args.start or "2018-07-12", end=args.end or config["nwp"]["hrrr"]["end"],
+                stride=args.stride or config["nwp"]["hrrr"]["stride_days"], refresh=args.refresh,
+                field_names=args.fields, cycles=args.cycles,
+            )
+        else:
+            failures = ingest_grib(
+                lake, config, stations, "hrrr" if args.source == "hrrr-grib" else "gefs",
+                **period, stride=args.stride, field_names=args.fields, cycle_hours=args.cycles,
+                forecast_hours=args.leads, member_ids=args.members,
+            )
+    elif command == "kalshi":
+        if args.mode == "inventory":
+            failures = inventory(lake, config, args.series, refresh=args.refresh)
+        elif args.mode == "details":
+            failures = ingest_market_details(
+                lake, config, args.series, start=args.start, end=args.end, refresh=args.refresh,
+                trades=args.only != "candles", candles=args.only != "trades", interval=args.period,
+            )
+        if args.mode == "reindex":
+            reindex_contracts(lake)
+        elif args.mode != "details":
+            settlement_values(lake)
+    elif command == "features":
+        if args.daily_only:
+            build_daily_targets(lake, args.start, args.end)
+        else:
+            build_features(lake, config, args.start, args.end, resolutions=args.minutes,
+                           materialize_edges=args.edges, materialize_targets=args.trajectories)
+    elif command == "residuals":
+        match_residuals(lake, args.start, args.end, tolerance_minutes=args.tolerance_minutes)
+    elif command == "report":
+        report(lake, args.output, config, full=args.full)
+    elif command == "notebook":
+        import os
+        import nbformat
+        from nbclient import NotebookClient
+
+        os.environ["CHRONOKALSHI_LAKE"] = str(lake.root.resolve())
+        notebook = nbformat.read(args.path, as_version=4)
+        def cell_started(cell, cell_index, **_):
+            if cell.cell_type == "code":
+                logging.info("Executing notebook cell %s", cell_index)
+
+        NotebookClient(notebook, timeout=args.timeout, kernel_name="python3",
+                       on_cell_start=cell_started).execute()
+        nbformat.write(notebook, args.output or args.path)
+    if failures:
+        logging.warning("%s partitions or jobs failed. See %s", failures, lake.journal)
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chronokalshi"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26", "pandas>=2.2", "pyarrow>=16", "requests>=2.32",
+    "filelock>=3.16", "pyproj>=3.6", "plotly>=6", "tzdata",
+    "eccodes>=2.40", "numcodecs>=0.14", "shapely>=2", "rasterio>=1.4",
+    "nbformat>=5.10", "nbclient>=0.10", "ipykernel>=6.29",
+]
+
+[project.scripts]
+chronokalshi = "chronokalshi.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["chronokalshi*"]
