@@ -4,6 +4,15 @@ ChronoKalshi builds a historical weather and prediction-market data lake for Cen
 
 Open [01_weather_data_exploration.ipynb](01_weather_data_exploration.ipynb) for the interactive analysis. The [availability report](docs/data_availability.md) records what was acquired, including gaps and failed downloads. Data files are local under `data/`.
 
+## KNYC daily temperature forecasting
+
+The weather-only forecasting pipeline predicts the official Central Park daily maximum or minimum on a configurable issue schedule. The [forecast research report](docs/forecast_research.md) describes the benchmark, evaluation limits, archive layout, and deployment commands.
+
+1. [Model training](03_model_training.ipynb)
+2. [Cross-model evaluation](04_cross_model_evaluation.ipynb)
+3. [Distribution evolution](05_distribution_evolution.ipynb)
+4. [Weather regimes and explainability](06_weather_regime_and_explainability.ipynb)
+
 ## Run the pipeline
 
 The executed [final readiness audit](02_final_data_readiness_audit.ipynb) covers KNYC across the six planned architectures. The [coverage and quality report](docs/readiness/data_quality_coverage.md), [feature registry](docs/readiness/feature_registry.csv), [model requirements](docs/readiness/model_requirements.csv), [historical-to-live matrix](docs/readiness/historical_live_compatibility.csv), and [usable periods](docs/readiness/usable_periods.csv) use the same audit snapshot. The monthly Parquet tables sit under `data/readiness/`. `data/readiness/examples/manifest.json` describes the actual-data fixtures and identifies their forecast runs. Fixture labels are stored separately from predictors.

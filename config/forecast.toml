@@ -1,0 +1,25 @@
+[experiment]
+target = "max"
+start = "2022-09-01"
+validation_start = "2024-07-19"
+test_start = "2024-07-26"
+primary_start = "2024-07-01"
+primary_end = "2024-08-01"
+end = "2026-12-17"
+extended_start = "2002-01-28"
+issue_minutes = 60
+context_minutes = 60
+context_steps = 24
+trajectory_minutes = 60
+max_run_age_hours = 36
+minimum_training_days = 8
+measurement_slack_f = 2.0
+outcome_min = -50
+outcome_max = 130
+samples = 101
+quantiles = [0.025, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.975]
+seed = 19
+threads = 3
+neural_epochs = 5
+bootstrap_repeats = 500
+stitch_order = ["hrrr", "ifs", "gfs", "rrfs"]
