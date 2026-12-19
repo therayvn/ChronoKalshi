@@ -108,25 +108,35 @@ def run(lake, directory, settings, *, suite, chronos_checkpoint=None, skip_chron
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path("config/forecast.toml"))
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--lake", type=Path, default=Path("data"))
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--suite", choices=["primary", "extended"], default="primary")
+    parser.add_argument("--suite", choices=["primary", "extended", "legacy-extended"], default="extended")
     parser.add_argument("--target", choices=["max", "min"])
     parser.add_argument("--issue-minutes", type=int, choices=[1, 5, 15, 60])
     parser.add_argument("--chronos-checkpoint", type=Path)
     parser.add_argument("--skip-chronos", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    settings = tomllib.loads(args.config.read_text())["experiment"]
+    config = args.config or Path("config/extended_forecast.toml" if args.suite == "extended" else "config/forecast.toml")
+    settings = tomllib.loads(config.read_text())["experiment"]
     for key in ("target", "issue_minutes"):
         if getattr(args, key) is not None:
             settings[key] = getattr(args, key)
-    output = args.output or args.lake / f"forecast/{args.suite}_{settings['target']}"
+    if args.suite == "extended":
+        from .extended import run as run_extended
+
+        output = args.output or args.lake / f"forecast/extended_probabilistic_{settings['target']}"
+        checkpoint = args.chronos_checkpoint or args.lake / "forecast/chronos3_tiny"
+        run_extended(args.lake, output, settings, checkpoint, resume=args.resume, skip_chronos=args.skip_chronos)
+        return
+    suite = "extended" if args.suite == "legacy-extended" else args.suite
+    output = args.output or args.lake / f"forecast/{suite}_{settings['target']}"
     model_path = args.lake / "forecast/hf/hub/models--amazon--chronos-2/snapshots"
     discovered = sorted(p.parent for p in model_path.glob("*/model.safetensors"))
     checkpoint = args.chronos_checkpoint or (discovered[-1] if discovered else None)
-    run(args.lake, output, settings, suite=args.suite, chronos_checkpoint=checkpoint, skip_chronos=args.skip_chronos)
+    run(args.lake, output, settings, suite=suite, chronos_checkpoint=checkpoint, skip_chronos=args.skip_chronos)
 
 
 if __name__ == "__main__":

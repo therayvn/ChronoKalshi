@@ -1,5 +1,7 @@
 # KNYC daily temperature forecasting
 
+See the [full-year probabilistic evaluation](../07_extended_probabilistic_model_evaluation.ipynb) and [extended forecast guide](extended_forecast.md) for the updated benchmark.
+
 The target is the NWS Central Park CLINYC maximum, or minimum when configured. The climate window runs from 05:00 UTC through 05:00 UTC the next day, with the right endpoint excluded from the observed extreme. Forecasts begin at 10 a.m. Eastern on the preceding day and include the climate-window endpoint. Offsets distinguish repeated Eastern clock hours across the fall daylight saving transition. A target date keeps the same outcome at every issuance. [NWS climate observation periods](https://www.weather.gov/lot/weather_observations_faq)
 
 The most recent archived post-window CLINYC edition supplies the meteorological target. When available, the archive carries the reported settlement temperature, series, and settlement timestamp as a separate reconciliation. Model inputs, ranking, training, and calibration use weather data. The historical rules may disregard revisions issued after contract expiration. [Daily high contract terms](https://kalshi-public-docs.s3.amazonaws.com/contract_terms/NHIGH.pdf) · [Daily low contract terms](https://kalshi-public-docs.s3.amazonaws.com/contract_terms/COLDNYC.pdf)
@@ -46,7 +48,7 @@ Among the broad-coverage candidates at day-ahead issuance, the dynamic graph led
 python -m pip install -e ".[forecast]"
 python -m chronokalshi.forecast.run --suite primary
 python -m chronokalshi.forecast.run --suite primary --target min --skip-chronos
-python -m chronokalshi.forecast.run --suite extended --skip-chronos
+python -m chronokalshi.forecast.run --suite legacy-extended --skip-chronos
 python -m chronokalshi.forecast.history
 python -m chronokalshi.forecast.finetune --steps 12
 python -m chronokalshi.forecast.finetune --compare-resolution 15

@@ -42,11 +42,12 @@ end = "2026-12-17"
 chunk_months = 3
 
 [nwp.models]
-hrrr = {api_model = "gfs_hrrr"}
-gfs = {api_model = "gfs_global", start = "2021-03-01"}
-ifs = {api_model = "ecmwf_ifs"}
-rrfs = {api_model = "ncep_rrfs_conus", start = "2026-09-29"}
-gefs_mean = {api_model = "ncep_gefs025_ensemble_mean", start = "2024-01-01"}
+hrrr = {api_model = "gfs_hrrr", native_minutes = 60}
+gfs = {api_model = "gfs_global", start = "2021-03-23", native_minutes = 60}
+ifs = {api_model = "ecmwf_ifs", native_minutes = 60}
+ifs025 = {api_model = "ecmwf_ifs025", start = "2024-02-03", native_minutes = 180}
+icon = {api_model = "icon_global", start = "2022-11-24", native_minutes = 60}
+rrfs = {api_model = "ncep_rrfs_conus", start = "2026-09-29", native_minutes = 60, optional = true}
 
 [nwp.single]
 ifs = {api_model = "ecmwf_ifs", runs = ["2024-07-01T00:00", "2024-07-01T12:00", "2024-07-02T00:00", "2024-07-02T12:00"]}

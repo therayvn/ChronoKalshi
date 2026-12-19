@@ -12,8 +12,12 @@ FIELDS = ("temp_f", "dewpoint_f", "cloud_cover", "wind_speed_10m", "wind_directi
           "temperature_850hPa")
 
 
-def initialized_rows(root):
+def initialized_rows(root, models=None, start=None, end=None):
     paths = sorted(root.glob("normalized/nwp/source=*/model=*/month=*/rows.parquet"))
+    if models is not None:
+        paths = [p for p in paths if p.parts[-3].removeprefix("model=") in models
+                 and p.parts[-4] != "source=open_meteo_history"
+                 and start[:7] <= p.parts[-2].removeprefix("month=") <= end[:7]]
     rows = read_files(paths, ["station", "init_at", "valid_at", "source", "model", "member", *FIELDS])
     for key in ("init_at", "valid_at"):
         rows[key] = utc(rows[key]).astype("datetime64[ns, UTC]")
@@ -66,6 +70,7 @@ def select(frame, rows, stations, settings, target):
     # for bridging the trajectory and is inside the half-open climate window.
     expected = future.sum(axis=1)
     age = pd.Timedelta(hours=settings["max_run_age_hours"]).value
+    publication = pd.Timedelta(hours=settings.get("raw_publication_lag_hours", 0)).value
     cohorts = frame.groupby("day").indices
     climate = frame.groupby("day", sort=False).start_at.first()
     days = climate.index.to_numpy()
@@ -84,7 +89,7 @@ def select(frame, rows, stations, settings, target):
             for day in days[(starts <= max_valid) & (starts + pd.Timedelta(days=1).value > iv)
                             & (starts <= iv + age + pd.Timedelta(hours=16).value)]:
                 ids = cohorts[day]
-                ids = ids[(issues[ids] >= iv) & (issues[ids] - iv <= age) & (expected[ids] > 0)]
+                ids = ids[(issues[ids] >= iv + publication) & (issues[ids] - iv <= age) & (expected[ids] > 0)]
                 if not len(ids):
                     continue
                 cube = _trajectory(block, valid[ids[0]], stations, members, interval)

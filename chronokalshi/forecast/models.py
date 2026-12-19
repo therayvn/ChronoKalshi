@@ -25,6 +25,8 @@ class Prediction:
     product: str | None = None
     details: dict = field(default_factory=dict)
     diagnostic: bool = False
+    probability_mass: dict = field(default_factory=dict)
+    native_quantiles: dict = field(default_factory=dict)
 
 
 def limited(values, observed, target, slack):
@@ -87,7 +89,17 @@ def residual_samples(frame, validation, train_predictions, prediction, settings)
     stages = calibration_groups(frame)
     observed = frame.observed_extreme.to_numpy()
     horizons = frame.minutes_left.to_numpy() // 180
-    return {i: limited(prediction[i] + lead.get((stages[i], horizons[i]), stage.get(stages[i], pooled)),
+    regime = frame.available_regime.to_numpy() if "available_regime" in frame else np.full(len(frame), "")
+    calibration["available_regime"] = regime[indices]
+    conditioned = {}
+    if "blend_start" in settings:
+        for key, group in calibration.groupby(["stage", "available_regime"]):
+            days = group.day.nunique()
+            if days >= 20:
+                shrink = days / (days + 20)
+                conditioned[key] = shrink * (empirical_pool(group.error, settings["samples"]) - stage[key[0]])
+    return {i: limited(prediction[i] + lead.get((stages[i], horizons[i]), stage.get(stages[i], pooled))
+                       + conditioned.get((stages[i], regime[i]), 0.),
                        observed[i], settings["target"], settings["measurement_slack_f"])
             for i in np.flatnonzero(np.isfinite(prediction))}
 
@@ -157,7 +169,7 @@ def statistical(frame, train, validation, predict, settings, label_history=None)
     for key, values in samples.items():
         output.append(Prediction(key, "statistical", "empirical", values, predict,
                                  point=points if key == "persistence" else {}))
-    for model in (*MODELS[:4], "stitched"):
+    for model in settings.get("statistical_raw_models", (*MODELS[:4], "stitched")):
         base = frame[f"nwp__{model}_point"].where(frame[f"nwp__{model}_complete"].eq(1)).to_numpy()
         usable = train & np.isfinite(base)
         if len(np.unique(frame.day.to_numpy()[usable])) < 3:
@@ -221,7 +233,8 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
         if omitted:
             columns = [key for key in columns if not key.startswith(omitted + "__")]
         needs_nwp = design.startswith("nwp") or design in ("residual", "full")
-        support = has_nwp if needs_nwp else frame.KNYC__temp_f.notna().to_numpy()
+        support = (np.ones(len(frame), dtype=bool) if "blend_start" in settings and design != "residual" else
+                   has_nwp if needs_nwp else frame.KNYC__temp_f.notna().to_numpy())
         fit = train & support & np.isfinite(y)
         check = validation & support & np.isfinite(y)
         use = predict & support
@@ -241,12 +254,14 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
             if omitted and family == "lightgbm":
                 continue
             regression = xgb.XGBRegressor if family == "xgboost" else lgb.LGBMRegressor
-            params = dict(n_estimators=90, learning_rate=.07, n_jobs=settings["threads"],
+            extended = "blend_start" in settings
+            params = dict(n_estimators=settings.get("tree_estimators", 90), learning_rate=.06 if extended else .07,
+                          n_jobs=settings["threads"],
                           random_state=settings["seed"], max_depth=4)
             if family == "xgboost":
                 params.update(tree_method="hist", verbosity=0)
             else:
-                params.update(verbosity=-1, num_leaves=15, min_child_samples=12)
+                params.update(verbosity=-1, num_leaves=25 if extended else 15, min_child_samples=32 if extended else 12)
             start = perf_counter()
             memory = psutil.Process().memory_info().rss
             candidates = {depth: regression(**{**params, "max_depth": depth}) for depth in (3, 5)}
@@ -254,11 +269,22 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
                 model.fit(x_fit, labels[fit])
             losses = {depth: float(np.mean(np.abs(model.predict(x_val) - labels[check])))
                       for depth, model in candidates.items()}
+            if extended:
+                # Select the deterministic specification using the probabilistic residual extension.
+                for depth, model in candidates.items():
+                    point = model.predict(x_val)
+                    days_here = frame.loc[check, "day"].to_numpy()
+                    middle = np.unique(days_here)[len(np.unique(days_here)) // 2]
+                    early = days_here < middle
+                    if early.any() and (~early).any():
+                        errors = empirical_pool(labels[check][early] - point[early], settings["samples"])
+                        losses[depth] = float(np.mean([_crps(p + errors, y)
+                            for p, y in zip(point[~early], labels[check][~early])]))
             depth = min(losses, key=losses.get)
             primary = candidates[depth]
             params["max_depth"] = depth
             quantile_models = []
-            if not omitted:
+            if not omitted and settings.get("tree_quantile_training", True):
                 if family == "xgboost":
                     quantile = regression(**params, objective="reg:quantileerror", quantile_alpha=levels)
                     quantile.fit(x_fit, labels[fit])
@@ -291,10 +317,12 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
             dump(dict(point=primary, quantiles=quantile_models, features=columns, levels=levels,
                       residual_base="nwp__stitched_point" if design == "residual" else None), artifact, compress=2)
             details = dict(train_days=days, train_rows=int(fit.sum()), validation_rows=int(check.sum()),
-                           depth=depth, validation_mae=losses[depth], train_seconds=train_seconds,
+                           depth=depth, validation_selection_loss=losses[depth], train_seconds=train_seconds,
                            batch_seconds=batch_seconds, single_ms=single_ms, inference_rows=int(use.sum()),
                            rss_delta_mb=(psutil.Process().memory_info().rss - memory) / 2**20,
                            artifact=str(artifact), bytes=artifact.stat().st_size)
+            if not extended:
+                details["validation_mae"] = losses[depth]
             if quantiles is not None:
                 started = perf_counter()
                 draws = quantile_samples(quantiles + shift[use, None], levels, settings["samples"])
@@ -303,11 +331,13 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
                 output.append(Prediction(name, family, "quantile", dict(zip(np.flatnonzero(use), draws)),
                                          predict, point_map, details=details))
             calibrated = residual_samples(frame, check, point_masked, point_masked, settings)
-            output.append(Prediction(name + "_residual_calibrated", family, "validation_residual", calibrated,
+            calibrated_name = name + "_residual_calibrated" if quantile_models or omitted else name
+            output.append(Prediction(calibrated_name, family, "validation_residual", calibrated,
                                      predict, point_map, details=details))
             if not omitted:
                 output.append(Prediction(name + "_point", family, "point",
-                                         {i: np.array([p]) for i, p in point_map.items()}, predict, point_map))
+                                         {i: np.array([p]) for i, p in point_map.items()}, predict, point_map,
+                                         details=details))
             if attribution and design in ("network", "full"):
                 importance.extend(tree_attributions(frame, x, primary, use & ~validation, name, family))
             LOG.info("Trained %s on %s dates", name, days)

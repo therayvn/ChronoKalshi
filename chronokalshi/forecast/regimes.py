@@ -50,6 +50,10 @@ def regimes(frame, target):
                             & change3.iloc[:, last].min(axis=1).le(-2),
         "cold_front_proxy": change3.min(axis=1).le(-8) & pressure3.max(axis=1).ge(2),
         "warm_front_proxy": change3.max(axis=1).ge(8) & pressure3.min(axis=1).le(-2),
+        "inversion_proxy": (temp.iloc[:, :temp.shape[1] // 3].min(axis=1).sub(
+                            temp.iloc[:, :temp.shape[1] // 3].iloc[:, 0]).le(-5)
+                            & cover.iloc[:, :cover.shape[1] // 3].mean(axis=1).le(.3)
+                            & speed.iloc[:, :speed.shape[1] // 3].median(axis=1).le(5)),
         "strong_mixing_proxy": speed.quantile(.8, axis=1).ge(14) if available_bl is None else
                                speed.quantile(.8, axis=1).ge(14) & available_bl.ge(850),
         "heat_wave": warm, "cold_spell": cold, "precipitation_reported": any_precip,

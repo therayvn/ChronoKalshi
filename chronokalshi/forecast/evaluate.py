@@ -15,7 +15,7 @@ KEYS = ["day", "issue_at"]
 INTERVALS = (.50, .80, .90, .95)
 
 
-def _payload(prediction, ids, levels, low, high, actuals, tests, random):
+def _payload(prediction, ids, levels, low, high, actuals, tests, random, *, settlement_crps=False):
     groups = {}
     for index in ids:
         samples = prediction.samples.get(index)
@@ -33,6 +33,18 @@ def _payload(prediction, ids, levels, low, high, actuals, tests, random):
         bins = settlement_bins(samples, low, high) - thresholds[0]
         pmf = np.zeros((len(batch), len(thresholds)), dtype=np.float64)
         np.add.at(pmf, (np.arange(len(batch))[:, None], bins), 1 / n)
+        exact_pool = bool(prediction.probability_mass)
+        if exact_pool:
+            pmf = np.stack([prediction.probability_mass[i] for i in batch]).astype(float)
+            if not np.isfinite(pmf).all() or (pmf < 0).any() or not np.allclose(pmf.sum(axis=1), 1.):
+                raise ValueError(f"Invalid probability mass for {prediction.name}")
+            pmf /= pmf.sum(axis=1, keepdims=True)
+        if exact_pool or (settlement_crps and prediction.kind != "point"):
+            cdf = pmf.cumsum(axis=1)
+            q = (cdf[:, :, None] < np.asarray(quantiles)).sum(axis=1) + thresholds[0]
+            mean = pmf @ thresholds
+            std = np.sqrt((pmf * (thresholds - mean[:, None]) ** 2).sum(axis=1))
+            median = q[:, len(levels)]
         verified = actuals[batch].astype(float)
         test = tests[batch] & np.isfinite(verified)
         truth = settlement_bins(np.where(test, verified, low), low, high) - thresholds[0]
@@ -41,6 +53,8 @@ def _payload(prediction, ids, levels, low, high, actuals, tests, random):
         brier = (cdf[:, :-1] - (truth[:, None] <= np.arange(len(thresholds) - 1))) ** 2
         crps = np.abs(samples - verified[:, None]).mean(axis=1) - np.sum(
             samples * (2 * np.arange(1, n + 1) - n - 1), axis=1) / n**2
+        if settlement_crps or exact_pool:
+            crps = brier.sum(axis=1)
         error = verified[:, None] - q[:, :len(levels)]
         pinball = np.maximum(error * levels, error * (levels - 1)).mean(axis=1)
         entropy = -(pmf * np.log(np.where(pmf > 0, pmf, 1))).sum(axis=1)
@@ -50,6 +64,8 @@ def _payload(prediction, ids, levels, low, high, actuals, tests, random):
                           mean=mean[j], median=median[j], std=std[j], variance=std[j]**2,
                           levels=levels, quantiles=q[j, :len(levels)], pmf_outcomes=thresholds[occupied],
                           pmf_probabilities=pmf[j, occupied], samples=samples[j])
+            if i in prediction.native_quantiles:
+                record["native_quantiles"] = prediction.native_quantiles[i]
             row = {}
             if test[j]:
                 delta = median[j] - verified[j]
@@ -77,7 +93,7 @@ def _write(directory, name, frame):
 
 
 def _run_metadata(products, index, model=None):
-    names = [model] if model else [*MODELS, "stitched"]
+    names = [model] if model else sorted(products.keys() - {"stitched_slots"})
     return [{"model": name, "source": source, "init_at": stamp.isoformat()}
             for name in names for source, stamp in products[name]["provenance"].get(index, [])]
 
@@ -98,7 +114,7 @@ def archive(frame, models, products, settings, directory):
     positions = np.flatnonzero(prediction_rows)
     full_metadata = {i: json.dumps(_run_metadata(products, i)) for i in positions}
     run_metadata = {model: {i: json.dumps(_run_metadata(products, i, model))
-                            for i in products[model]["provenance"]} for model in (*MODELS, "stitched")}
+                            for i in product["provenance"]} for model, product in products.items() if model != "stitched_slots"}
     periods = frame.loc[prediction_rows].groupby(month).groups
     actuals = ledger.actual.to_numpy()
     tests = ledger.split.eq("test").to_numpy()
@@ -110,14 +126,16 @@ def archive(frame, models, products, settings, directory):
         fields = product["table"][["covered", "expected", "complete"]].to_numpy() if product is not None else None
         for period, ids in periods.items():
             records, trajectories = [], []
-            payload, scores = _payload(prediction, ids, levels, low, high, actuals, tests, random)
+            payload, scores = _payload(prediction, ids, levels, low, high, actuals, tests, random,
+                                       settlement_crps=settings.get("settlement_crps", False))
             for i in ids:
                 record = payload.get(i)
                 available = record is not None
                 covered, expected, complete = (None, None, None) if fields is None else fields[i]
-                weather = (full_metadata[i] if prediction.product is None
-                           else run_metadata[prediction.product].get(i, "[]"))
-                values = dict(model=model, family=prediction.family, model_version="0.2.0",
+                weather = (full_metadata[i] if prediction.product is None and not settings.get("settlement_crps")
+                           else run_metadata.get(prediction.product, {}).get(i, "[]"))
+                values = dict(model=model, family=prediction.family,
+                              model_version="0.3.0" if settings.get("settlement_crps") else "0.2.0",
                               target=target, distribution_kind=prediction.kind, diagnostic=prediction.diagnostic,
                               available=bool(available), nwp_covered_steps=covered, nwp_expected_steps=expected,
                               nwp_complete=complete, nwp_runs=weather)
@@ -140,6 +158,15 @@ def archive(frame, models, products, settings, directory):
                         stitched_slots=json.dumps([(pos, n, src, stamp.isoformat())
                             for pos, n, src, stamp in slot_provenance]) if prediction.product == "stitched" else None))
             result = pd.DataFrame(records).merge(ledger, left_on="index", right_index=True, validate="one_to_one")
+            if settings.get("settlement_crps"):
+                uses_stitched = ("_full_" in model or "_stitched" in model or model.startswith("ensemble_")
+                                 or model.startswith(("chronos3_nwp", "chronos3_spatial", "chronos3_lightgbm")))
+                result["nwp_feature_source"] = "open_meteo_history_past_valid" if uses_stitched else None
+                if scores:
+                    result = result.merge(pd.DataFrame(scores), how="left", on="index", validate="one_to_one")
+                else:
+                    for key in ("crps", "error", "absolute_error", "square_error"):
+                        result[key] = np.nan
             path = directory / "archive" / model / period
             _write(path, "forecasts", result)
             if trajectories:

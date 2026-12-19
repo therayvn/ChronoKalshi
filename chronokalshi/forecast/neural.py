@@ -165,7 +165,8 @@ def station_mos(frame, future, train, validation, predict, settings, directory):
 
 
 def neural_models(frame, products, geography, edges, train, validation, predict, settings, directory,
-                  *, pretrain=None, observation_only=False):
+                  *, pretrain=None, observation_only=False, stitched=None, stitched_mos=None,
+                  asos_checkpoint=None, only=None):
     torch.manual_seed(settings["seed"])
     torch.set_num_threads(settings["threads"])
     stations = settings["station_ids"]
@@ -180,13 +181,18 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
     state = np.concatenate([np.nan_to_num(state), np.isfinite(history[:, -1, :, :1])], axis=-1).astype("float32")
     nwp = products["stitched"]["deterministic"]
     base = frame.nwp__stitched_point.to_numpy()
-    mos, folds = ({}, pd.DataFrame()) if observation_only else station_mos(
+    mos, folds = ({}, pd.DataFrame()) if observation_only or stitched is not None else station_mos(
         frame, nwp, train, validation, predict, settings, directory)
     designs = [("tcn_knyc", 1, None, None, False),
                ("tcn_network", len(stations), None, None, False),
                ("stgnn_static", len(stations), "static", None, False),
                ("stgnn_dynamic", len(stations), "dynamic", None, False)]
-    if not observation_only:
+    if asos_checkpoint is not None:
+        designs.append(("tcn_asos_pretrained", 1, None, None, False))
+    if stitched is not None:
+        designs.extend([("stgnn_stitched", len(stations), "dynamic", stitched, False),
+                        ("mos_stgnn_stitched", len(stations), "dynamic", stitched_mos, False)])
+    elif not observation_only:
         designs.extend([("tcn_nwp", len(stations), None, nwp, False),
                         ("stgnn_nwp", len(stations), "dynamic", nwp, False),
                         ("stgnn_residual", len(stations), "dynamic", nwp, True),
@@ -197,15 +203,19 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
     output, attention, perturbation = [], [], []
     future_cache = {}
     for name, n_stations, graph, future, residual in designs:
+        if only is not None and name not in only:
+            continue
         available = np.isfinite(history[:, -1, 0, 0])
-        if future is not None:
+        if stitched is not None:
+            available = np.ones(len(frame), dtype=bool)
+        elif future is not None:
             available = np.isin(np.arange(len(frame)), list(future))
         fitted = train & available
         validated = validation & available
         use = predict & available
         days = frame.loc[fitted, "day"].nunique()
         family = "stgnn" if graph else "tcn"
-        if name == "mos_stgnn":
+        if name.startswith("mos_stgnn"):
             family = "mos"
         if days < settings["minimum_training_days"] or not validated.any():
             output.append(Prediction(name, family, "quantile", {}, predict,
@@ -220,6 +230,8 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         state_here = torch.from_numpy(state[:, :n_stations])
         if future is None:
             aggregate = np.empty((len(frame), n_stations, 0), dtype=np.float32)
+        elif isinstance(future, np.ndarray):
+            aggregate = future[:, :n_stations]
         else:
             if id(future) not in future_cache:
                 future_cache[id(future)] = _future_summary(future, frame, settings, n_stations)
@@ -230,7 +242,12 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         arch = dict(fields=values.shape[-1], stations=n_stations, static=static, edges=edge,
                     levels=len(levels), graph=graph, future_fields=future_tensor.shape[-1])
         model = TemporalModel(**arch)
-        if name.endswith("_pretrained"):
+        pretraining = {}
+        if name == "tcn_asos_pretrained":
+            checkpoint = torch.load(asos_checkpoint, weights_only=False)
+            pretraining = checkpoint["metadata"]
+            model.temporal.load_state_dict({key.removeprefix("temporal."): value for key, value in checkpoint["state"].items()})
+        elif name.endswith("_pretrained") or (pretrain and name in ("stgnn_stitched", "mos_stgnn_stitched")):
             checkpoint = torch.load(directory / "stgnn_dynamic.pt" if pretrain is True else pretrain, weights_only=False)
             model.temporal.load_state_dict({key.removeprefix("temporal."): value for key, value
                                             in checkpoint["state"].items() if key.startswith("temporal.")})
@@ -263,10 +280,17 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
                 optimizer.step()
             model.eval()
             with torch.no_grad():
-                score = float(np.mean([loss(batch(ids)[0], ids).item()
-                                      for ids in np.array_split(val_ids, max(1, len(val_ids) // 256))]))
+                if stitched is None:
+                    score = float(np.mean([loss(batch(ids)[0], ids).item()
+                                           for ids in np.array_split(val_ids, max(1, len(val_ids) // 256))]))
+                else:
+                    score = float(np.mean([_validation_crps(batch(ids)[0], ids, truth, levels, scale,
+                                                            center, observed, settings)
+                                           for ids in np.array_split(val_ids, max(1, len(val_ids) // 512))]))
             if score < best_loss:
                 best_loss, best, epoch_used = score, deepcopy(model.state_dict()), epoch + 1
+            if epoch + 1 - epoch_used >= settings.get("neural_patience", settings["neural_epochs"]):
+                break
         model.load_state_dict(best)
         elapsed = perf_counter() - t0
         artifact = directory / f"{name}.pt"
@@ -286,11 +310,12 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         single_ms = (perf_counter() - started) * 100
         draws = constrain(quantile_samples(q, levels, settings["samples"]), observed[use],
                           settings["target"], settings["measurement_slack_f"])
+        metric = {"validation_pinball": best_loss * scale} if stitched is None else {"validation_crps": best_loss}
         details = dict(train_days=days, train_rows=len(fit_ids), validation_rows=len(val_ids),
-                       validation_pinball=best_loss * scale, epoch=epoch_used, train_seconds=elapsed,
+                       epoch=epoch_used, train_seconds=elapsed,
                        batch_seconds=batch_seconds, single_ms=single_ms, inference_rows=len(predict_ids),
                        parameters=sum(p.numel() for p in model.parameters()), artifact=str(artifact),
-                       bytes=artifact.stat().st_size)
+                       bytes=artifact.stat().st_size, **metric, **pretraining)
         if graph:
             weight = torch.cat([part[1] for part in results]).numpy()
             for pos, i in enumerate(predict_ids):
@@ -309,5 +334,19 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
                     perturbation.extend(dict(model=name, group=group, index=i, median_change=change)
                                         for i, change in zip(sample_ids, changes))
         output.append(Prediction(name, family, "quantile", dict(zip(predict_ids, draws)), predict, details=details))
+        if stitched is not None:
+            median = q[:, np.argmin(abs(levels - .5))]
+            point = dict(zip(predict_ids, median))
+            output.append(Prediction(name + "_point", family, "point",
+                                     {i: np.array([value]) for i, value in point.items()}, predict,
+                                     point=point, details=details))
         LOG.info("Trained %s on %s dates", name, days)
     return output, pd.DataFrame(attention), pd.DataFrame(perturbation), folds
+
+
+def _validation_crps(quantiles, ids, truth, levels, scale, center, observed, settings):
+    draws = quantile_samples(quantiles.numpy() * scale + center, levels, 41)
+    draws = constrain(draws, observed[ids], settings["target"], settings["measurement_slack_f"])
+    y = truth[ids].numpy() * scale + center
+    n = draws.shape[1]
+    return np.mean(np.abs(draws - y[:, None])) - np.mean(draws @ (2 * np.arange(n) - n + 1)) / n**2

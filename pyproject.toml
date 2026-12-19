@@ -20,7 +20,7 @@ chronokalshi-forecast = "chronokalshi.forecast.run:main"
 [project.optional-dependencies]
 forecast = [
     "xgboost>=2.1", "lightgbm>=4.5", "scikit-learn>=1.5", "torch>=2.5",
-    "chronos-forecasting>=2.1,<4", "ipywidgets>=8", "psutil>=6", "peft>=0.15",
+    "chronos-forecasting>=3,<4", "ipywidgets>=8", "psutil>=6", "peft>=0.15",
 ]
 
 [tool.setuptools.packages.find]

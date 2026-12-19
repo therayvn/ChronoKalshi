@@ -8,6 +8,8 @@ Open [01_weather_data_exploration.ipynb](01_weather_data_exploration.ipynb) for 
 
 The weather-only forecasting pipeline predicts the official Central Park daily maximum or minimum on a configurable issue schedule. The [forecast research report](docs/forecast_research.md) describes the benchmark, evaluation limits, archive layout, and deployment commands.
 
+The [full-year probabilistic evaluation](07_extended_probabilistic_model_evaluation.ipynb) covers December 2025 through November 2026. Run it from the local weather lake with the commands in the [extended forecast guide](docs/extended_forecast.md).
+
 1. [Model training](03_model_training.ipynb)
 2. [Cross-model evaluation](04_cross_model_evaluation.ipynb)
 3. [Distribution evolution](05_distribution_evolution.ipynb)

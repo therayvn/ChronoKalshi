@@ -65,7 +65,7 @@ def nwp_partitions(lake, frame, source, model):
         )
 
 
-def open_meteo_frame(payload, points, source, model, api_model, fetched, run=None):
+def open_meteo_frame(payload, points, source, model, api_model, fetched, run=None, *, native_minutes=60):
     payload = payload if isinstance(payload, list) else [payload]
     if len(payload) != len(points):
         raise ValueError(f"Open-Meteo returned {len(payload)} locations for {len(points)} stations")
@@ -107,7 +107,11 @@ def open_meteo_frame(payload, points, source, model, api_model, fetched, run=Non
         frame["member"] = "ensemble_mean" if model.endswith("_mean") else "deterministic"
         frame["model_latitude"] = response["latitude"]
         frame["model_longitude"] = response["longitude"]
+        frame["station_latitude"] = point.get("latitude", np.nan)
+        frame["station_longitude"] = point.get("longitude", np.nan)
         frame["output_interval_minutes"] = 60
+        frame["native_interval_minutes"] = native_minutes
+        frame["native_grid_aligned"] = (frame.valid_at.dt.hour * 60 + frame.valid_at.dt.minute).mod(native_minutes).eq(0)
         frame["units_json"] = json.dumps({**units, "temp_f": "degF"}, sort_keys=True)
         frame["ingested_at"] = utc(fetched)
         frames.append(frame)
@@ -122,7 +126,7 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
     source = "open_meteo_single" if single else "open_meteo_history"
     jobs = []
     for model, settings in spec["single" if single else "models"].items():
-        if only and model not in only:
+        if (only and model not in only) or (not only and settings.get("optional")):
             continue
         if single:
             runs = settings["runs"]
@@ -136,7 +140,8 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
                 if (start is None or run[:10] >= start) and (end is None or run[:10] < end):
                     jobs.append((model, settings["api_model"], None, None, run))
             continue
-        first = pd.Timestamp(start or settings.get("start", spec["start"]))
+        minimum = settings.get("start", spec["start"])
+        first = pd.Timestamp(max(start, minimum) if start else minimum)
         last = pd.Timestamp(end or settings.get("end", spec["end"]))
         while first < last:
             stop = min(last, first + pd.DateOffset(months=spec["chunk_months"]))
@@ -164,7 +169,9 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
             return
         path, fetched = lake.fetch(source, SINGLE_RUN if run else OPEN_METEO, params, ext="json",
                                    refresh=refresh, validate=read_json)
-        frame = open_meteo_frame(read_json(path), points, source, model, api_model, fetched, run)
+        interval = spec["models"].get(model, {}).get("native_minutes", 60)
+        frame = open_meteo_frame(read_json(path), points, source, model, api_model, fetched, run,
+                                 native_minutes=interval)
         nwp_partitions(lake, frame, source, model)
         lake.checkpoint(source, key, rows=len(frame), model=model, start=first, end=stop, run=run)
 
