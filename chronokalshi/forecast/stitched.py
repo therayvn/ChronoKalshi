@@ -22,9 +22,11 @@ class Stitched:
     daily_range: np.ndarray
     coverage: pd.DataFrame
     variables: pd.DataFrame
+    attribution_state: np.ndarray | None = None
+    attribution_fields: tuple = ()
 
 
-def load(root, frame, stations, settings):
+def load(root, frame, stations, settings, *, attribution_fields=()):
     """Align by valid time. The lag is an availability proxy because run receipts are unknown."""
     base = root / "normalized/nwp/source=open_meteo_history"
     lag = settings["stitched_lag_hours"] * HOUR
@@ -36,6 +38,7 @@ def load(root, frame, stations, settings):
     climate_day = (last - pd.Timedelta(hours=5)).floor("D")
     clock = pd.date_range(last.min() - 24 * HOUR, last.max(), freq="h")
     columns, coverage, definitions, states, histories, daily = {}, [], [], [], {}, []
+    attribution, names = [], []
     for model, native_minutes in settings["nwp_models"].items():
         paths = sorted((base / f"model={model}").glob("month=*/rows.parquet"))
         if not paths:
@@ -86,6 +89,10 @@ def load(root, frame, stations, settings):
         node = [at_issue[field].to_numpy() if field in fields else np.full(temp.shape, np.nan)
                 for field in NODE_WEATHER]
         states.append(np.stack([*node, changes, previous_day], axis=-1).astype("float32"))
+        for field in attribution_fields:
+            if field in fields and at_issue[field].notna().to_numpy().any():
+                attribution.append(at_issue[field].to_numpy(dtype="float32"))
+                names.append((model, field))
         histories[model] = past["temp_f"]
         for j, station in enumerate(stations):
             columns[f"nwp__{model}_{station}_temp"] = temp[station].to_numpy()
@@ -105,7 +112,9 @@ def load(root, frame, stations, settings):
     daily_range = extreme(np.stack(daily, axis=-1), settings["target"])
     columns["nwp__past_day_extreme"] = daily_range[:, 0]
     frame = pd.concat([frame, pd.DataFrame(columns, index=frame.index, dtype="float32")], axis=1)
-    return frame, Stitched(state, histories, daily_range, pd.DataFrame(coverage), pd.DataFrame(definitions))
+    extra = np.stack(attribution, axis=-1) if attribution else None
+    return frame, Stitched(state, histories, daily_range, pd.DataFrame(coverage),
+                           pd.DataFrame(definitions), extra, tuple(names))
 
 
 def station_mos(frame, stitched, train, held, station_ids):

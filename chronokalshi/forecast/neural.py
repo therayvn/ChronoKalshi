@@ -36,14 +36,15 @@ class TemporalModel(nn.Module):
             self.mix = nn.Sequential(nn.Linear(stations * width, width), nn.GELU())
         self.head = nn.Sequential(nn.Linear(width * 2 + 5, width), nn.GELU(), nn.Linear(width, levels))
 
-    def forward(self, history, aux, future, state):
+    def forward(self, history, aux, future, state, *, static=None, static_edge_input=None,
+                dynamic=None, active=None, trace=False):
         b, t, s, f = history.shape
         values = history.permute(0, 2, 3, 1).reshape(b * s, f, t)
         first = self.temporal[1](self.temporal[0](values)[..., :t])
         second = self.temporal[3](self.temporal[2](first)[..., :t])
         nodes = [(.7 * second[..., -1] + .3 * second.mean(dim=-1)).reshape(b, s, -1), future]
         if self.graph:
-            nodes.append(self.static.expand(b, -1, -1))
+            nodes.append((self.static if static is None else static).expand(b, -1, -1))
         encoded = self.nodes(torch.cat(nodes, dim=-1))
         center = encoded[:, 0]
         if self.graph:
@@ -53,15 +54,30 @@ class TemporalModel(nn.Module):
                 projection = (wind * edges[..., 1:3]).sum(dim=-1)
                 spread = state[..., 0] - state[:, :1, 0]
                 advection = torch.where(projection > .5, edges[..., 0] / projection.clamp_min(.5), 0.)
-                edges = torch.cat([edges, torch.stack([spread, projection / 10, advection], dim=-1)], dim=-1)
+                weather = torch.stack([spread, projection / 10, advection], dim=-1)
+            if static_edge_input is not None:
+                edges = static_edge_input.expand(b, -1, -1)
+            if self.graph == "dynamic":
+                edges = torch.cat([edges, weather if dynamic is None else dynamic], dim=-1)
             logits = (self.node_score(encoded) * center.unsqueeze(1)).sum(dim=-1) / encoded.shape[-1]**.5
             logits = logits + self.edge_score(edges).squeeze(-1)
-            weights = logits.masked_fill(state[..., 3] < .5, -12.).softmax(dim=-1)
+            masked = logits.masked_fill(state[..., 3] < .5, -12.)
+            if active is not None:
+                masked = masked.masked_fill(~active, -torch.inf)
+            weights = masked.softmax(dim=-1)
             combined = (weights.unsqueeze(-1) * encoded).sum(dim=1)
         else:
             weights = None
             combined = self.mix(encoded.reshape(b, -1))
-        return self.head(torch.cat([center, combined, aux], dim=-1)), weights
+        quantiles = self.head(torch.cat([center, combined, aux], dim=-1))
+        if trace:
+            if not self.graph:
+                raise ValueError("Graph traces require a graph checkpoint")
+            return quantiles, dict(edge_inputs=edges, node_embedding=encoded, logits=logits,
+                edge_hidden=self.edge_score[1](self.edge_score[0](edges)),
+                edge_bias=self.edge_score(edges).squeeze(-1), attention=weights,
+                messages=weights.unsqueeze(-1) * encoded)
+        return quantiles, weights
 
 
 def _scaled(block, fit, axis):
