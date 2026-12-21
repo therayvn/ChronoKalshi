@@ -16,6 +16,7 @@ dependencies = [
 [project.scripts]
 chronokalshi = "chronokalshi.cli:main"
 chronokalshi-forecast = "chronokalshi.forecast.run:main"
+chronokalshi-full-gnn = "chronokalshi.forecast.full_gnn_run:main"
 
 [project.optional-dependencies]
 forecast = [

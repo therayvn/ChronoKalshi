@@ -36,7 +36,7 @@ start = "2000-01-01"
 end = "2026-12-17"
 
 [nwp]
-variables = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,shortwave_radiation,terrestrial_radiation,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,boundary_layer_height,soil_temperature_0cm,soil_moisture_0_to_1cm,snow_depth,precipitation,snowfall,temperature_850hPa,wind_speed_850hPa,wind_direction_850hPa"
+variables = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,shortwave_radiation,direct_radiation,terrestrial_radiation,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,boundary_layer_height,soil_temperature_0cm,soil_moisture_0_to_1cm,snow_depth,precipitation,snowfall,temperature_850hPa,wind_speed_850hPa,wind_direction_850hPa"
 start = "2022-01-01"
 end = "2026-12-17"
 chunk_months = 3

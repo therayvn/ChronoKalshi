@@ -1,0 +1,15 @@
+[full_gnn]
+training_start = "2021-03-23"
+provider = "historical"
+# Model and variable order is fixed in every checkpoint.
+models = ["hrrr", "gfs", "ifs", "ifs025", "icon", "rrfs", "gefs_mean"]
+# Rotate the selected hourly slots by date. Validation and test use every archived issuance.
+training_stride = 4
+epochs = 6
+patience = 2
+batch_size = 96
+threads = 5
+interpretation_days = 60
+# For Single Runs, set a model-specific conservative lag only when justified by release evidence.
+# An explicit available_at column is used when present. Models without either are left missing.
+publication_lags = {}
