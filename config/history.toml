@@ -54,6 +54,18 @@ ifs = {api_model = "ecmwf_ifs", runs = ["2024-07-01T00:00", "2024-07-01T12:00", 
 gfs = {api_model = "gfs_global", runs = ["2026-10-05T00:00", "2026-10-05T12:00", "2026-10-06T00:00"]}
 rrfs = {api_model = "ncep_rrfs_conus", runs = ["2026-12-10T00:00", "2026-12-10T12:00", "2026-12-11T00:00"]}
 
+[ifs_single_runs]
+horizon_hours = 48
+publication_lag_hours = 8
+workers = 4
+batch_locations = 8
+minute_budget = 550
+hour_budget = 4500
+daily_budget = 9500
+monthly_budget = 290000
+archive_recheck_days = 30
+customer_api = false
+
 [nwp.hrrr]
 start = "2014-09-30"
 end = "2026-12-17"

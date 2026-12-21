@@ -1,0 +1,31 @@
+# IFS HRES historical single runs
+
+Run the commands from the repository root. They use the station registry and coordinates in the configured lake. For a new lake, populate the registry with `python -m chronokalshi geography` first.
+
+```powershell
+python -m chronokalshi ifs-single-runs
+python -m chronokalshi ifs-single-runs --apply
+python -m chronokalshi ifs-single-runs --apply --max-phase 4
+```
+
+The first command estimates coverage and quota without contacting Open-Meteo. `--apply` downloads KNYC temperature. Set `--max-phase` to 2, 3, or 4 to permit the subsequent phases in order. Those phases add temperatures at other registered stations, additional variables at KNYC, then additional variables at the other stations. Each invocation replans from Phase 1. The station order favors local observation coverage among the Full GNN stations, and work on the other stations groups requests by common initialization. `--max-requests` caps HTTP attempts for an invocation, including retries.
+
+## Archive coverage and quota
+
+Open-Meteo documents the native 9 km ECMWF IFS HRES archive from March 14, 2024 with 00, 06, 12, and 18 UTC cycles. This pipeline uses `models=ecmwf_ifs` and verifies each candidate independently. Live probes confirmed 00 and 12 UTC on the first day. The preceding 18 UTC cycle and the first day's intermediate cycles returned explicit unavailability. A 06 UTC run on August 1, 2026 returned all 48 hours. Historical 00 and 12 UTC cycles and the newer four-cycle archive take precedence over older intermediate slots. Gaps and missing runs remain in the plan before any lower priority phase starts. [Open-Meteo Single Runs API](https://open-meteo.com/en/docs/single-runs-api)
+
+One 48-hour KNYC temperature run costs an estimated one call. The API accepts one initialization per request. Multiple coordinates share an HTTP request but each location contributes its own weight. The pricing calculator uses a per-location minimum of one call and fractional weights for larger variable counts or date ranges. Grouping additional variables can save quota because separate calls would each incur the minimum. The estimate counts all HTTP attempts locally and reports an upper bound on usable runs because archive gaps and retries consume attempts. The initial local plan found 4,048 candidate cycles, 62 usable cached runs, and 3,986 cycle checks. [Open-Meteo pricing and call calculator](https://open-meteo.com/en/pricing)
+
+The `[ifs_single_runs]` settings in `config/history.toml` set rolling minute, hour, and 24-hour budgets and a UTC calendar-month budget. Defaults leave headroom below the published free limits. Keep deployments that share an API allowance on the same ledger or set their budgets to account for calls from other applications. For a paid subscription that includes Single Runs, set `customer_api = true`, supply `OPEN_METEO_API_KEY`, and set budgets that fit the subscription. The database under `data/checkpoints/ifs_single_runs/` records the initialization, phase, station and variable lists, estimated call weight, and result of each attempt. An interrupted reservation remains charged. Repeating the command skips complete cached data, checks deferred gaps when due, and resumes at the highest incomplete phase. Explicit historical gaps are rechecked every 30 days by default. Recent incomplete temperature runs can hold back later phases until the archive has had time to publish them. HTTP 429 pauses requests across invocations until the provider's `Retry-After` expires, with a one-hour fallback when the header is missing. [Open-Meteo pricing](https://open-meteo.com/en/pricing)
+
+## Parquet and point-in-time replay
+
+`data/normalized/nwp_single_runs/model=ifs/month=YYYY-MM/rows.parquet` is partitioned by UTC **initialization** month. The unique key is initialization, station, variable, and lead hour. Each row preserves its valid UTC time, native unit, and requested coordinates. The `availability_basis` field records whether operational availability was reported, estimated, or treated as retrospective. Missing values remain gaps in the trajectory. Matching initialized rows from the previous local Single Runs ingestion are imported within the configured horizon. Stitched rows are used only for the notebook's coverage comparison.
+
+The API response gives an initialization and hourly valid times. For the general Single Runs archive period starting April 2, 2026, ingestion estimates availability at initialization plus eight hours by default. The estimate uses a buffer above Open-Meteo's typical four-to-six-hour range for global runs. Older IFS rows are treated as retrospective unless the local source has a recorded release timestamp. Open-Meteo identifies the early archive as including Cycle 49R1 hindcasts. A null `available_time_utc` preserves that distinction. An eight-hour lag is a replay assumption and cannot verify what an operational consumer actually received. Changing the lag applies to newly written rows. [Open-Meteo Single Runs API](https://open-meteo.com/en/docs/single-runs-api)
+
+For Full GNN, use an experiment config with `provider = "single_runs"`, `models = ["ifs"]`, and `fields = ["temperature_2m"]` to consume the initial temperature dataset. The provider uses the latest eligible initialization as of each issuance and draws all 24 forward hours from that cycle. The 48-hour collection horizon covers the normal six-hour cycle cadence, the eight-hour publication assumption, and the 24-hour window. Runs with missing leads or stations provide masked inputs. The provider excludes retrospective IFS archive rows by default. Set `ifs_retrospective_lag_hours = 8` only for an explicitly retrospective experiment with simulated releases. [Full GNN guide](full_gnn.md)
+
+The [monitoring notebook](../10_ifs_single_run_ingestion.ipynb) shows station and feature coverage, missing and incomplete cycles, lead coverage, and quota usage. A monthly heatmap shows the share of scheduled cycles with usable temperatures at each station. A table compares KNYC initialization dates with the existing stitched dataset's valid dates.
+
+Weather data is provided by Open-Meteo and ECMWF under CC BY 4.0. ChronoKalshi reshapes the hourly forecasts and adds inferred availability and lead times. [Open-Meteo data attribution](https://open-meteo.com/en/pricing)

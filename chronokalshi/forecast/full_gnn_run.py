@@ -16,7 +16,7 @@ import torch
 from ..store import atomic
 from . import data
 from .full_gnn import Inputs, VARIANTS, fit, load, predict
-from .full_gnn_nwp import HOUR, HistoricalForecast, Schema, SingleRuns, partitions as nwp_partitions
+from .full_gnn_nwp import HOUR, HistoricalForecast, Schema, SingleRuns
 from .gnn_explainability import AUX, signature
 from .run import write
 
@@ -29,10 +29,10 @@ def provider_for(lake, schema, frame, config):
                                   frame.issue_at.min(), frame.issue_at.max())
     if config["provider"] == "single_runs":
         provider = SingleRuns(lake, schema, publication_lags=config.get("publication_lags"),
-                               max_age_hours=config.get("max_run_age_hours", 36))
+                               max_age_hours=config.get("max_run_age_hours", 36),
+                               ifs_retrospective_lag_hours=config.get("ifs_retrospective_lag_hours"))
         first = frame.issue_at.min() - provider.max_age_hours * HOUR
-        provider.cache_key = signature(p for model in schema.models for p in
-                                       nwp_partitions(lake, provider.source, model, first, frame.issue_at.max()))
+        provider.cache_key = provider.fingerprint(first, frame.issue_at.max())
         return provider
     raise ValueError("Unknown Full GNN NWP provider")
 

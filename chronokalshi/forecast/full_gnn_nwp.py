@@ -10,6 +10,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from ..store import atomic
+from ..ifs_archive import MODEL as IFS_MODEL, archive_paths
 from .data import EASTERN
 from .gnn_explainability import signature
 
@@ -29,6 +30,8 @@ FIELDS = {
 }
 HOUR = pd.Timedelta(hours=1)
 GRID_VERSION = "hourly-v1"
+IFS_TIMING_BIAS = "Archived IFS HRES release times are estimated where contemporaneous timestamps are unavailable."
+IFS_HINDCAST_BIAS = "Retrospective IFS HRES runs use simulated release times and may differ from operational forecasts."
 
 
 @dataclass(frozen=True)
@@ -174,14 +177,77 @@ class SingleRuns:
     source = "open_meteo_single"
     bias = None
 
-    def __init__(self, lake, schema, *, publication_lags=None, max_age_hours=36):
+    def __init__(self, lake, schema, *, publication_lags=None, max_age_hours=36, ifs_retrospective_lag_hours=None):
         self.lake, self.schema = lake, schema
         self.publication_lags = dict(publication_lags or {})
         self.max_age_hours = max_age_hours
+        self.ifs_retrospective_lag_hours = ifs_retrospective_lag_hours
+        lags = list(self.publication_lags.values())
+        if ifs_retrospective_lag_hours is not None:
+            lags.append(ifs_retrospective_lag_hours)
         if (not np.isfinite(max_age_hours) or max_age_hours <= 0 or
-                any(not np.isfinite(lag) or lag < 0 for lag in self.publication_lags.values())):
+                any(not np.isfinite(lag) or lag < 0 for lag in lags)):
             raise ValueError("Expected a positive maximum run age and nonnegative publication lags")
         self._months = {}
+
+    def fingerprint(self, first, last):
+        paths = [p for model in self.schema.models for p in partitions(self.lake, self.source, model, first, last)]
+        if IFS_MODEL in self.schema.models:
+            archive = archive_paths(self.lake, first, last)
+            if archive:
+                self.bias = IFS_TIMING_BIAS
+                if self.ifs_retrospective_lag_hours is not None:
+                    self.bias += " " + IFS_HINDCAST_BIAS
+                paths.extend(archive)
+        return signature(paths)
+
+    def _read_month(self, model, first, last):
+        paths = partitions(self.lake, self.source, model, first, last)
+        rows = read_rows(paths, self.schema)
+        if model != IFS_MODEL:
+            return rows
+        archive = archive_paths(self.lake, first, last)
+        if not archive:
+            return rows
+        fields = set(self.schema.fields)
+        wind_components = fields.intersection({"wind_u_10m", "wind_v_10m"})
+        if wind_components:
+            fields.update(("wind_speed_10m", "wind_direction_10m"))
+        parts = [pd.read_parquet(p, columns=[
+            "station_id", "initialization_time_utc", "valid_time_utc", "available_time_utc",
+            "availability_basis", "variable", "value", "unit",
+        ], filters=[("station_id", "in", self.schema.stations), ("variable", "in", sorted(fields))]) for p in archive]
+        long = pd.concat(parts, ignore_index=True).rename(columns={
+            "station_id": "station", "initialization_time_utc": "init_at",
+            "valid_time_utc": "valid_at", "available_time_utc": "available_at",
+        })
+        if long.empty:
+            return rows
+        # One archive product per initialization. Even an ineligible archive run must
+        # not fall through to an older local copy with an inferred publication timestamp.
+        rows = rows.loc[~rows.init_at.isin(long.init_at)]
+        retrospective = long.availability_basis.eq("retrospective")
+        if self.ifs_retrospective_lag_hours is None:
+            long = long.loc[~retrospective]
+        else:
+            long.loc[retrospective, "available_at"] = (
+                long.loc[retrospective, "init_at"] + self.ifs_retrospective_lag_hours * HOUR
+            )
+        long = long.dropna(subset=["available_at"])
+        if long.empty:
+            return rows
+        wrong_unit = long.unit.ne(long.variable.map(FIELDS))
+        if wrong_unit.any():
+            raise ValueError("Unexpected unit in IFS HRES single-run archive")
+        grouped = long.groupby("init_at").available_at.max()
+        wide = long.pivot(index=["init_at", "valid_at", "station"], columns="variable", values="value")
+        if wind_components and {"wind_speed_10m", "wind_direction_10m"} <= set(wide.columns):
+            speed, direction = wide.wind_speed_10m / 3.6, np.deg2rad(wide.wind_direction_10m)
+            wide["wind_u_10m"] = -speed * np.sin(direction)
+            wide["wind_v_10m"] = -speed * np.cos(direction)
+        wide = wide.reindex(columns=self.schema.fields).reset_index()
+        wide["available_at"] = wide.init_at.map(grouped)
+        return pd.concat([rows, wide], ignore_index=True) if not rows.empty else wide
 
     def get(self, frame, hours=24):
         times = clock_features(frame, hours)
@@ -197,8 +263,8 @@ class SingleRuns:
             for m, model in enumerate(self.schema.models):
                 key = (month, model)
                 if key not in self._months:
-                    paths = partitions(self.lake, self.source, model, first - self.max_age_hours * HOUR, last)
-                    self._months[key] = self._index_runs(read_rows(paths, self.schema), model)
+                    rows = self._read_month(model, first - self.max_age_hours * HOUR, last)
+                    self._months[key] = self._index_runs(rows, model)
                 self._get_runs(self._months[key], batch, issued, times[0], values[:, :, :, m], ages[:, m])
         return Trajectory(values, *times, ages)
 

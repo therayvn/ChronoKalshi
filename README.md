@@ -12,6 +12,8 @@ The [full-year probabilistic evaluation](07_extended_probabilistic_model_evaluat
 
 The [Full GNN experiment](09_full_gnn_research.ipynb) extends the archived Central Park GNN with a 24-hour station-level NWP trajectory. The [architecture and replay guide](docs/full_gnn.md) covers training, the ensemble comparison, and potential look-ahead bias from stitched historical NWP.
 
+Run `python -m chronokalshi ifs-single-runs` to estimate the quota required for KNYC's individual IFS HRES temperature runs. Add `--apply` to start or resume the backfill. [Ingestion guide](docs/ifs_single_runs.md) · [Monitoring notebook](10_ifs_single_run_ingestion.ipynb)
+
 1. [Model training](03_model_training.ipynb)
 2. [Cross-model evaluation](04_cross_model_evaluation.ipynb)
 3. [Distribution evolution](05_distribution_evolution.ipynb)

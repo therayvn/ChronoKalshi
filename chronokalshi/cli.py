@@ -48,6 +48,11 @@ def parser():
     nwp.add_argument("--leads", nargs="+", type=int)
     nwp.add_argument("--members", nargs="+")
 
+    ifs = commands.add_parser("ifs-single-runs", help="Plan or ingest prioritized IFS HRES single runs")
+    ifs.add_argument("--apply", action="store_true", help="Send requests after displaying the quota estimate")
+    ifs.add_argument("--max-phase", type=int, choices=range(1, 5), default=1)
+    ifs.add_argument("--max-requests", type=int, help="Additional HTTP attempt cap for this invocation")
+
     kalshi = commands.add_parser("kalshi", help="Download public contract metadata and market history")
     add_dates(kalshi)
     kalshi.add_argument("mode", choices=["inventory", "details", "settlement", "reindex"])
@@ -92,6 +97,10 @@ def main(argv=None):
     lake = Lake(args.lake or config["lake"]["root"])
     command = args.command
     failures = 0
+    if command == "ifs-single-runs":
+        from .ifs_ingest import run
+
+        return run(lake, config, apply=args.apply, max_phase=args.max_phase, max_requests=args.max_requests)
     if command == "geography":
         if args.environmental or not args.impervious or not (lake.root / "metadata/stations.parquet").exists():
             build_geography(lake, config, refresh=args.refresh, environmental=args.environmental)
