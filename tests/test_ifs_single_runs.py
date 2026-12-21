@@ -11,7 +11,8 @@ import pandas as pd
 
 from chronokalshi.forecast.full_gnn_nwp import Schema, SingleRuns
 from chronokalshi.ifs_archive import HOUR, KEY, TARGET, TEMP, UNITS, archive_paths, response_rows, save_rows
-from chronokalshi.ifs_ingest import Job, ledger_path, open_ledger, run, weight
+from chronokalshi.ifs_ingest import Job, Settings, ledger_path, open_ledger, run, weight
+from chronokalshi.ifs_monitor import lead_counts
 from chronokalshi.store import Lake
 
 
@@ -89,6 +90,27 @@ class IFSSingleRuns(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status, cost FROM attempts").fetchone(), ("rate_limited", 1000))
             self.assertGreaterEqual(db.execute("SELECT until FROM state").fetchone()[0], self.at.timestamp() + 120)
 
+    def test_temperature_backfill_restricts_cycles_and_uses_remaining_quota(self):
+        self.config["ifs_single_runs"].update(horizon_hours=24, cycle_hours=[0, 12], daily_budget=5)
+        self.at = self.init + 20 * HOUR
+        seen = []
+
+        def fetch(job, points):
+            seen.append(job)
+            return "received", "", response_rows(payload(job), job, points, 8)
+
+        self.assertEqual(self.invoke(fetch, apply=True, max_phase=2), 0)
+        self.assertEqual([job.phase for job in seen], [1, 1, 2, 2])
+        self.assertEqual([job.init.hour for job in seen], [0, 12, 0, 12])
+        self.assertEqual([job.stations for job in seen[:2]], [(TARGET,), (TARGET,)])
+        self.assertEqual(set(seen[2].stations), {"KEWR", "KLGA"})
+        self.assertEqual(seen[3].stations, ("KEWR",))
+        self.assertTrue(all(job.fields == (TEMP,) and job.hours == 24 for job in seen))
+        path, = archive_paths(self.lake.root, self.init, self.at)
+        rows = pd.read_parquet(path)
+        self.assertEqual(len(rows), 5 * 24)
+        self.assertEqual(set(rows.forecast_lead_hours), set(range(24)))
+
     def test_monthly_budget_charges_failed_attempt_before_retry(self):
         self.config["ifs_single_runs"]["monthly_budget"] = 1
         seen = []
@@ -102,6 +124,18 @@ class IFSSingleRuns(unittest.TestCase):
             self.assertEqual(self.invoke(fetch, apply=True, max_phase=4), 0)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0].phase, 1)
+
+    def test_monitor_counts_only_selected_cycles_and_leads(self):
+        selected = pd.DatetimeIndex([self.init, self.init + 12 * HOUR])
+        for hour in (0, 6, 12, 18, 24):
+            job = Job(1, self.init + hour * HOUR, (TARGET,), (TEMP,), 48)
+            missing = 10 if hour == 12 else None
+            save_rows(self.lake.root, response_rows(payload(job, missing_lead=missing), job, self.points, 8))
+
+        settings = Settings(horizon_hours=24, cycle_hours=(0, 12))
+        counts = lead_counts(self.lake.root, self.points, settings, selected)
+        self.assertEqual(counts.groupby("cycle_hour").values.sum().to_dict(), {0: 24, 12: 23})
+        self.assertEqual(counts.forecast_lead_hours.max(), 23)
 
     def test_full_gnn_as_of_selection_keeps_newest_run_gaps(self):
         later = self.init + 6 * HOUR

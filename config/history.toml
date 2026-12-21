@@ -55,7 +55,8 @@ gfs = {api_model = "gfs_global", runs = ["2026-10-05T00:00", "2026-10-05T12:00",
 rrfs = {api_model = "ncep_rrfs_conus", runs = ["2026-12-10T00:00", "2026-12-10T12:00", "2026-12-11T00:00"]}
 
 [ifs_single_runs]
-horizon_hours = 48
+horizon_hours = 24
+cycle_hours = [0, 12]
 publication_lag_hours = 8
 workers = 4
 batch_locations = 8

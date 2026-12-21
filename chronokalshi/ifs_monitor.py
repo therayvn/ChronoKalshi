@@ -27,24 +27,25 @@ def request_summary(root, points, settings, at):
     return cycles, coverage, deferred, summary, attempts
 
 
-def lead_counts(root, points, settings, last):
-    cols = ["initialization_time_utc", "station_id", "variable", "forecast_lead_hours"]
-    # Aggregate one month at a time. Legacy forecasts have the same keys and are
-    # counted only for hours absent from the new archive.
-    legacy = {part.initialization_time_utc.iat[0].strftime("%Y-%m"): part[cols] for part in
-              legacy_rows(root, points, ARCHIVE_START, last, settings.horizon_hours,
-                          settings.publication_lag_hours)}
-    counts = []
-    for path in archive_paths(root, ARCHIVE_START, last):
-        part = pd.read_parquet(path, columns=cols)
-        cached = legacy.pop(path.parent.name.removeprefix("month="), None)
-        if cached is not None:
-            part = pd.concat([part, cached], ignore_index=True).drop_duplicates(cols)
-        counts.append(part.groupby(cols[1:]).size())
-    counts.extend(part.groupby(cols[1:]).size() for part in legacy.values())
-    if not counts:
-        return pd.DataFrame(columns=[*cols[1:], "values"])
-    return pd.concat(counts).groupby(level=[0, 1, 2]).sum().rename("values").reset_index()
+def lead_counts(root, points, settings, cycles, *, station=TARGET):
+    """Count temperature values at each lead and cycle hour for one station."""
+    columns = ["initialization_time_utc", "forecast_lead_hours"]
+    group_keys = ["cycle_hour", "forecast_lead_hours"]
+    first, last = cycles[0], cycles[-1]
+    filters = [("station_id", "=", station), ("variable", "=", TEMP),
+               ("forecast_lead_hours", ">=", 0), ("forecast_lead_hours", "<", settings.horizon_hours)]
+    parts = [pd.read_parquet(path, columns=columns, filters=filters)
+             for path in archive_paths(root, first, last)]
+    parts.extend(rows[columns] for rows in legacy_rows(
+        root, points.loc[[station]], first, last, settings.horizon_hours,
+        settings.publication_lag_hours, variables=(TEMP,),
+    ))
+    if not parts:
+        return pd.DataFrame(columns=[*group_keys, "values"])
+    rows = pd.concat(parts, ignore_index=True).drop_duplicates(columns)
+    rows = rows.loc[rows.initialization_time_utc.isin(cycles)]
+    return (rows.assign(cycle_hour=rows.initialization_time_utc.dt.hour)
+            .groupby(group_keys).size().rename("values").reset_index())
 
 
 def stitched_knyc_days(root):

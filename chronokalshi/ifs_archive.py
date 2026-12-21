@@ -115,14 +115,14 @@ def known_units(encoded):
     return json.loads(encoded) if isinstance(encoded, str) else {}
 
 
-def legacy_rows(root, points, first, last, hours, lag_hours):
+def legacy_rows(root, points, first, last, hours, lag_hours, *, variables=(TEMP, *EXTRA)):
     """Reuse the repository's matching, already-normalized initialized runs."""
     base = root / "normalized/nwp/source=open_meteo_single" / f"model={MODEL}"
     for path in sorted(base.glob("month=*/rows.parquet")):
         if not f"month={first:%Y-%m}" <= path.parent.name <= f"month={last:%Y-%m}":
             continue
         columns = set(pq.read_schema(path).names)
-        names = [name for name in UNITS if name in columns]
+        names = [name for name in variables if name in columns]
         take = ["station", "init_at", "valid_at", "provider_model", "units_json", *names]
         if "available_at" in columns:
             take.append("available_at")

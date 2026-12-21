@@ -10,7 +10,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from email.utils import parsedate_to_datetime
 from itertools import islice
 
@@ -19,7 +19,7 @@ import pandas as pd
 import requests
 
 from .ifs_archive import (
-    API_MODEL, ARCHIVED_OPERATIONAL_START, ARCHIVE_START, EXTRA, HOUR, KEY, TARGET, TEMP,
+    API_MODEL, ARCHIVED_OPERATIONAL_START, ARCHIVE_START, CYCLE_HOURS, EXTRA, HOUR, KEY, TARGET, TEMP,
     archive_paths, legacy_rows, response_rows, save_rows,
 )
 from .nwp import SINGLE_RUN, station_points
@@ -37,6 +37,7 @@ def now():
 @dataclass(frozen=True)
 class Settings:
     horizon_hours: int = 48
+    cycle_hours: tuple[int, ...] = CYCLE_HOURS
     publication_lag_hours: int = 8
     workers: int = 8
     batch_locations: int = 8
@@ -52,15 +53,20 @@ class Settings:
         settings = cls(**config.get("ifs_single_runs", {}))
         for entry in fields(cls):
             value = getattr(settings, entry.name)
-            if entry.name != "customer_api" and (type(value) is not int or value < 1):
+            if entry.name not in {"customer_api", "cycle_hours"} and (type(value) is not int or value < 1):
                 raise ValueError(f"Expected a positive integer for {entry.name}")
+        hours = settings.cycle_hours
+        if not isinstance(hours, (tuple, list)) or not hours or any(
+            type(hour) is not int or hour not in CYCLE_HOURS for hour in hours
+        ) or len(set(hours)) != len(hours):
+            raise ValueError("cycle_hours must contain distinct UTC hours from 0, 6, 12, and 18")
         if not 24 <= settings.horizon_hours <= 90 or not 6 <= settings.publication_lag_hours <= 24:
             raise ValueError("Use 24–90 forecast hours and a 6–24 hour publication lag")
         if not isinstance(settings.customer_api, bool):
             raise ValueError("customer_api must be true or false")
         if not settings.customer_api and any(settings.budgets[key] > cap for key, cap in FREE_LIMITS.items()):
             raise ValueError("Configured budgets exceed the published free-tier limits")
-        return settings
+        return replace(settings, cycle_hours=tuple(hours))
 
     @property
     def budgets(self):
@@ -69,7 +75,8 @@ class Settings:
 
 
 def expected_cycles(settings, at):
-    return pd.date_range(ARCHIVE_START, at - settings.publication_lag_hours * HOUR, freq="6h")
+    cycles = pd.date_range(ARCHIVE_START, at - settings.publication_lag_hours * HOUR, freq="6h")
+    return cycles[cycles.hour.isin(settings.cycle_hours)]
 
 
 def weight(locations, variables, hours):
@@ -164,7 +171,7 @@ def plan(phase, cycles, stations, coverage, deferred, settings, at):
     first, last = min(present, default=cycles[0]), max(present, default=cycles[0])
     if phase == 1:
         # Try the historically reliable 00/12 UTC slots and the newer four-cycle
-        # archive first. Every documented cycle is still checked before Phase 2.
+        # archive first when intermediate cycles are enabled.
         cycle_order = sorted(cycles, key=lambda t: (
             t in usable, t < ARCHIVED_OPERATIONAL_START and t.hour in (6, 18),
             not first <= t <= last, t,
@@ -314,13 +321,14 @@ def record(db, job, attempt, status, detail, coverage, settings, at):
     db.execute("UPDATE attempts SET status = ?, detail = ? WHERE id = ?", (status, detail, attempt))
 
 
-def load_coverage(root, points, cycles, settings, *, apply):
+def load_coverage(root, points, cycles, settings, *, apply, variables=(TEMP, *EXTRA)):
     coverage = Coverage(settings.horizon_hours)
     paths = archive_paths(root, cycles[0], cycles[-1])
     for path in paths:
         coverage.add(pd.read_parquet(path, columns=KEY))
     for rows in legacy_rows(root, points, cycles[0], cycles[-1], settings.horizon_hours,
-                            settings.publication_lag_hours):
+                            settings.publication_lag_hours, variables=variables):
+        rows = rows.loc[rows.initialization_time_utc.isin(cycles)]
         month = rows.initialization_time_utc.iat[0].strftime("%Y-%m")
         previous = next((p for p in paths if p.parent.name == f"month={month}"), None)
         if previous is not None:
@@ -369,12 +377,21 @@ def download_phase(db, root, jobs, points, coverage, settings, allowance, client
                 at = now()
                 limits = quota(db, settings, at)
                 dispatch, stop = [], None
-                for job in queue:
+                for i, job in enumerate(queue):
                     calls = job.cost / 1000
                     if allowance is not None and used >= allowance:
                         stop = "request cap"
                         break
                     blockers = [name for name, window in limits.items() if window["remaining"] < calls]
+                    # A temperature batch can use the last few available station calls.
+                    if job.phase == 2 and blockers:
+                        locations = math.floor(min(window["remaining"] for window in limits.values()))
+                        if locations:
+                            queue[i:i + 1] = [replace(job, stations=job.stations[:locations]),
+                                              replace(job, stations=job.stations[locations:])]
+                            job = queue[i]
+                            calls = job.cost / 1000
+                            blockers = []
                     if blockers:
                         stop = ", ".join(blockers) + " quota"
                         break
@@ -445,7 +462,8 @@ def _run(lake, config, settings, db, apply, max_phase, max_requests):
                                           points.longitude.between(-180, 180)).all():
         raise ValueError("A valid station registry including KNYC is required")
     station_ids = observation_rank(root, points.index.drop(TARGET), cycles[0], cycles[-1])
-    coverage = load_coverage(root, points, cycles, settings, apply=apply)
+    coverage = load_coverage(root, points, cycles, settings, apply=apply,
+                             variables=(TEMP,) if max_phase <= 2 else (TEMP, *EXTRA))
     deferred = deferred_cycles(db, at)
     jobs, _ = plan(1, cycles, station_ids, coverage, deferred, settings, at)
     forecast = estimate(cycles, jobs, deferred, coverage, quota(db, settings, at), max_requests)
