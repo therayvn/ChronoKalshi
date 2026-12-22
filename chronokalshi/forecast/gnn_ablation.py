@@ -117,9 +117,12 @@ def future_for(inputs, variant):
 class ControlledGraph(TemporalModel):
     """Share the production encoder/decoder while intervening on graph aggregation."""
 
-    def __init__(self, arch, rule, pair_edges=None, mask=None):
+    def __init__(self, arch, rule, pair_edges=None, mask=None, *, hops=2):
         super().__init__(**arch)
+        if hops < 1:
+            raise ValueError("Graph message-passing depth must be positive")
         self.rule = rule
+        self.hops = hops
         self.register_buffer("pair_edges", pair_edges)
         self.register_buffer("pair_mask", mask)
         if rule in ("uniform", "distance", "wind"):
@@ -147,7 +150,7 @@ class ControlledGraph(TemporalModel):
             weights = logits.masked_fill(state[..., 3] < .5, -12.).softmax(dim=-1)
             combined = (weights.unsqueeze(-1) * nodes).sum(dim=1)
         else:
-            # Destination × origin. Two shared-parameter passes allow intermediate paths.
+            # Destination × origin. Reuse the learned weights at every hop.
             edge = self.pair_edges
             wind = state[:, None, :, 1:3]
             projection = (wind * edge[..., 1:3]).sum(dim=-1)
@@ -159,8 +162,10 @@ class ControlledGraph(TemporalModel):
             scores = self.node_score(nodes) @ nodes.transpose(1, 2) / nodes.shape[-1]**.5
             weights = ((scores + edge_bias).masked_fill(state[:, None, :, 3] < .5, -12.)
                        .masked_fill(~self.pair_mask, -torch.inf).softmax(dim=-1))
-            first_pass = weights @ nodes
-            combined = (weights @ first_pass)[:, 0]
+            messages = nodes
+            for _ in range(self.hops):
+                messages = weights @ messages
+            combined = messages[:, 0]
             weights = weights[:, 0]
         return self.head(torch.cat([center, combined, aux], dim=-1)), weights
 

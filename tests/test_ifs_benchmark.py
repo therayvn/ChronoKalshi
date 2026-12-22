@@ -9,6 +9,7 @@ import pandas as pd
 
 from chronokalshi.forecast.data import schedule, split_days
 from chronokalshi.forecast.full_gnn_nwp import Schema
+from chronokalshi.forecast.gnn_ablation import ControlledGraph
 from chronokalshi.forecast.ifs_features import IFSRuns, issue_features
 from chronokalshi.forecast.ifs_report import active_model, fit_ensemble
 from chronokalshi.forecast.ifs_run import observation_delay
@@ -30,6 +31,30 @@ def run(init, value, basis="estimated", published=None, hours=48):
 
 
 class PointInTimeTest(unittest.TestCase):
+    def test_local_graph_can_relay_an_indirect_station_in_two_hops(self):
+        import torch
+
+        torch.manual_seed(19)
+        arch = dict(fields=1, stations=3, static=np.zeros((3, 1)), edges=np.zeros((3, 5)),
+                    levels=1, graph="dynamic", future_fields=1)
+        edges = torch.zeros((3, 3, 5))
+        # The third station reaches the first only through the second.
+        adjacency = torch.tensor([[True, True, False], [False, True, True], [False, False, True]])
+        one_hop = ControlledGraph(arch, "local", edges, adjacency, hops=1)
+        two_hop = ControlledGraph(arch, "local", edges, adjacency)
+        two_hop.load_state_dict(one_hop.state_dict())
+        hist, aux = torch.zeros(1, 4, 3, 1), torch.zeros(1, 5)
+        state = torch.zeros(1, 3, 4)
+        state[..., 3] = 1.
+        future = torch.zeros(1, 3, 1)
+        altered = future.clone()
+        altered[0, 2, 0] = 10.
+        with torch.inference_mode():
+            torch.testing.assert_close(one_hop(hist, aux, future, state)[0],
+                                       one_hop(hist, aux, altered, state)[0])
+            self.assertFalse(torch.allclose(two_hop(hist, aux, future, state)[0],
+                                            two_hop(hist, aux, altered, state)[0]))
+
     def test_only_chronos3_foundation_forecasts_enter_the_active_report(self):
         for name in ("full_gnn", "chronos3_nwp", "chronos3_network_calibrated"):
             self.assertTrue(active_model(name))
