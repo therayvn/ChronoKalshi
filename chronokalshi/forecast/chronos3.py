@@ -16,7 +16,8 @@ from .nwp import future_grid
 LOG = logging.getLogger(__name__)
 
 
-def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, cache_directory=None):
+def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, cache_directory=None,
+        ifs_temperatures=None, only=None):
     import torch
     from chronos import Chronos3Pipeline
 
@@ -30,11 +31,14 @@ def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, 
     ticks = pd.date_range(time.min() - (steps - 1) * interval, time.max(), freq="h")
     obs = frame.drop_duplicates("issue_at").set_index("issue_at")[[f"{s}__temp_f" for s in stations]]
     obs = obs.reindex(ticks).to_numpy(dtype="float32")
-    aligned = [series.reindex(ticks - settings["stitched_lag_hours"] * interval).to_numpy(dtype="float32")
-               for name, series in stitched.observations.items() if name in ("hrrr", "ifs", "gfs")]
-    nwp = np.stack(aligned, axis=-1)
-    n = np.isfinite(nwp).sum(axis=-1)
-    mean_nwp = (np.nansum(nwp, axis=-1) / np.where(n, n, np.nan)).astype("float32")
+    if ifs_temperatures is None:
+        aligned = [series.reindex(ticks - settings["stitched_lag_hours"] * interval).to_numpy(dtype="float32")
+                   for name, series in stitched.observations.items() if name in ("hrrr", "ifs", "gfs")]
+        nwp = np.stack(aligned, axis=-1)
+        n = np.isfinite(nwp).sum(axis=-1)
+        mean_nwp = (np.nansum(nwp, axis=-1) / np.where(n, n, np.nan)).astype("float32")
+    else:
+        mean_nwp = ifs_temperatures.reindex(ticks).to_numpy(dtype="float32")
     observed = frame.observed_extreme.to_numpy()
     grid = future_grid(frame, 60)
     issues = time.as_unit("ns").asi8
@@ -56,6 +60,8 @@ def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, 
         ("chronos3_nwp", False, True, False),
         ("chronos3_spatial_residual", True, True, True),
     ):
+        if only is not None and name not in only:
+            continue
         cache = cache_directory / f"{name}_stage.joblib" if cache_directory else None
         if cache is not None and cache.exists():
             result.extend(load(cache))
@@ -125,7 +131,9 @@ def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, 
         details = dict(checkpoint=str(checkpoint), zero_shot=True, context_steps=context_length,
                        context_minutes=60 * stride, single_ms=float(np.median(case_times)) if case_times else np.nan,
                        batch_seconds=elapsed, inference_rows=len(ids), train_seconds=0.,
-                       method="Chronos 3 aggregate quantile head", condition="past-only stitched NWP" if conditioned else "")
+                       method="Chronos 3 aggregate quantile head",
+                       condition=(("past issue-aligned IFS HRES" if ifs_temperatures is not None
+                                   else "past-only stitched NWP") if conditioned else ""))
         point = dict(zip(ids, quantiles[:, np.argmin(abs(levels - .5))]))
         point_mask = np.full(len(frame), np.nan)
         point_mask[ids] = list(point.values())

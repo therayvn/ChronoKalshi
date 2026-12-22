@@ -290,7 +290,10 @@ class Features:
             age_known = np.isfinite(ages) & self.age_trained
             age_data = np.concatenate([np.where(age_known, ages / 36, 0), age_known], axis=-1)
             phase = local * (2 * np.pi / 24)
-            time = np.concatenate([np.stack([relative / 24, np.sin(phase), np.cos(phase), inside], -1),
+            clock = [relative / 24, np.sin(phase), np.cos(phase), inside]
+            if provider.source == "ifs_hres_single_runs":
+                clock.append(np.nan_to_num((relative + ages[:, :1]) / 48))
+            time = np.concatenate([np.stack(clock, -1),
                                    np.broadcast_to(age_data[:, None], (*relative.shape, age_data.shape[-1]))], axis=-1)
             time = np.broadcast_to(time[:, None], (*weather.shape[:-1], time.shape[-1]))
             future = np.concatenate([weather, time], axis=-1, dtype="float32")

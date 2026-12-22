@@ -105,6 +105,48 @@ def _neural(artifact, frame, products, settings):
     return dist.median, dist
 
 
+def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256):
+    """Run the saved temporal model using the same normalization as training."""
+    import torch
+
+    from .data import NODE
+    from .neural import TemporalModel
+
+    arch = saved["architecture"]
+    model = TemporalModel(**arch)
+    model.load_state_dict(saved["state"])
+    model.eval()
+    positions = [settings["station_ids"].index(key) for key in saved["station_ids"]]
+    if arch["future_fields"] and future is None:
+        raise ValueError("The checkpoint requires its original NWP feature schema")
+
+    def normalize(values, center, scale, *, mask=False):
+        result = np.nan_to_num(np.clip((values - center) / scale, -12, 12))
+        if mask:
+            result = np.concatenate([result, np.isfinite(values)], axis=-1)
+        return torch.as_tensor(result, dtype=torch.float32)
+
+    out = []
+    for first in range(0, len(frame), batch_size):
+        batch = frame.iloc[first:first + batch_size]
+        history = np.stack(batch.history).reshape(len(batch), settings["context_steps"],
+                                                  len(settings["station_ids"]), len(NODE))[:, :, positions]
+        state = history[:, -1][:, :, [0, 3, 4]].copy()
+        state[:, :, 0] = (state[:, :, 0] - 60.) / 20.
+        state = np.concatenate([np.nan_to_num(state), np.isfinite(history[:, -1, :, :1])], axis=-1)
+        common = batch[["season_sin", "season_cos", "climate_position", "solar_elevation", "observed_extreme"]]
+        nwp = (np.empty((len(batch), len(positions), 0), dtype="float32") if future is None else
+               future[first:first + len(batch), positions])
+        with torch.inference_mode():
+            q, _ = model(normalize(history, saved["means"], saved["scales"], mask=True),
+                         normalize(common.to_numpy(), saved["aux_mean"], saved["aux_scale"]),
+                         normalize(nwp, saved["future_mean"], saved["future_scale"], mask=True),
+                         torch.as_tensor(state, dtype=torch.float32))
+        shift = batch[saved["residual_base"]].to_numpy()[:, None] if saved["residual_base"] else 0.
+        out.append(q.numpy() * saved["scale"] + saved["center"] + shift)
+    return np.concatenate(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, default=Path("data/forecast/primary_max"))

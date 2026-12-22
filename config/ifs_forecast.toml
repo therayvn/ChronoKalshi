@@ -1,0 +1,23 @@
+[experiment]
+start = "2024-03-14"
+validation_start = "2025-06-01"
+blend_start = "2025-09-01"
+test_start = "2025-12-01"
+end = "2026-12-17"
+minimum_training_days = 365
+minimum_test_days = 365
+threads = 4
+neural_epochs = 8
+observation_delay_minutes = 60
+
+[ifs]
+publication_lag_hours = 8
+max_run_age_hours = 36
+# The early archive is a hindcast. Report that replay separately from operational-era issues.
+allow_hindcasts = true
+
+[full_gnn]
+training_stride = 4
+epochs = 6
+patience = 2
+batch_size = 96

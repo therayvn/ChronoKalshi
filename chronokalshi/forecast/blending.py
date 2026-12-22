@@ -43,7 +43,10 @@ def fit_pool(cdf, truth, days, initial, penalty):
     error = ((cdf - truth[:, None, :]) * np.sqrt(w[:, None, None])).transpose(1, 0, 2)
     error = error.reshape(len(initial), -1).astype("float64")
     gram = error @ error.T
+    return fit_pool_gram(gram, initial, penalty)
 
+
+def fit_pool_gram(gram, initial, penalty):
     def objective(weights):
         delta = weights - initial
         return float(weights @ gram @ weights + penalty * (delta @ delta))

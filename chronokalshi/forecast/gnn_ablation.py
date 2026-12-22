@@ -207,15 +207,16 @@ def pair_graph(stations, static, edges, rule, seed):
     return torch.from_numpy(vectors), torch.from_numpy(reachable)
 
 
-def fit_variant(inputs, settings, variant, *, epochs, stride):
+def fit_variant(inputs, settings, variant, *, epochs, stride, predict_mask=None):
     started = perf_counter()
     torch.manual_seed(settings["seed"])
     rng = np.random.default_rng(settings["seed"])
     frame = inputs.frame
     fit = inputs.fit & ((frame.minutes_left // 60 + pd.to_datetime(frame.day).dt.day_of_year) % stride == 0)
-    ids = np.flatnonzero(fit | inputs.calibration | frame.split.eq("test"))
+    held = frame.split.eq("test").to_numpy() if predict_mask is None else predict_mask
+    ids = np.flatnonzero(fit | inputs.calibration | held)
     fit, val = np.flatnonzero(fit[ids]), np.flatnonzero(inputs.calibration[ids])
-    test = np.flatnonzero(frame.split.eq("test").to_numpy()[ids])
+    test = np.flatnonzero(held[ids])
     stations = [s for s in inputs.geo.station if s != variant.station] if variant.station else inputs.geo.station.tolist()
     if variant.station == "KNYC":
         stations = ["KNYC"]
@@ -305,16 +306,26 @@ def fit_variant(inputs, settings, variant, *, epochs, stride):
     if best is None:
         raise ValueError(f"{variant.name} did not complete validation")
     model.load_state_dict(best)
+    infer_started = perf_counter()
     scores, quantiles = evaluate(test)
+    batch_seconds = perf_counter() - infer_started
+    infer_started = perf_counter()
+    with torch.inference_mode():
+        for _ in range(15):
+            predict(test[:1])
+    single_ms = (perf_counter() - infer_started) / .015
     print(f"{variant.name}: epoch {selected_epoch}, {perf_counter() - started:.1f}s", flush=True)
     return dict(scores=scores.assign(model=variant.name), quantiles=quantiles,
                 metadata=dict(model=variant.name, graph=variant.graph, nwp=variant.nwp,
                     feature_group=variant.observed_group or variant.nwp_group, station=variant.station,
                     parameters=sum(p.numel() for p in model.parameters()), epoch=selected_epoch,
                     train_rows=len(fit), train_days=rows.iloc[fit].day.nunique(),
-                    validation_crps=validation, seconds=perf_counter() - started),
+                    validation_crps=validation, seconds=perf_counter() - started,
+                    train_seconds=infer_started - started - batch_seconds, batch_seconds=batch_seconds,
+                    single_ms=single_ms),
                 checkpoint=dict(state=best, arch=arch, normalization=stats, variant=asdict(variant),
-                                center=center, scale=scale, stations=stations, levels=levels))
+                                center=center, scale=scale, stations=stations, levels=levels,
+                                pair_edges=pair, pair_mask=mask))
 
 
 def ablation_directory(directory, epochs, stride):

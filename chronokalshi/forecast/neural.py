@@ -182,7 +182,7 @@ def station_mos(frame, future, train, validation, predict, settings, directory):
 
 def neural_models(frame, products, geography, edges, train, validation, predict, settings, directory,
                   *, pretrain=None, observation_only=False, stitched=None, stitched_mos=None,
-                  asos_checkpoint=None, only=None):
+                  asos_checkpoint=None, only=None, ifs_inputs=None):
     torch.manual_seed(settings["seed"])
     torch.set_num_threads(settings["threads"])
     stations = settings["station_ids"]
@@ -196,8 +196,9 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
     state[:, :, 0] = (state[:, :, 0] - 60.) / 20.
     state = np.concatenate([np.nan_to_num(state), np.isfinite(history[:, -1, :, :1])], axis=-1).astype("float32")
     nwp = products["stitched"]["deterministic"]
-    base = frame.nwp__stitched_point.to_numpy()
-    mos, folds = ({}, pd.DataFrame()) if observation_only or stitched is not None else station_mos(
+    base_field = "raw_ifs_archived_hours" if ifs_inputs is not None else "nwp__stitched_point"
+    base = frame[base_field].to_numpy()
+    mos, folds = ({}, pd.DataFrame()) if observation_only or stitched is not None or ifs_inputs is not None else station_mos(
         frame, nwp, train, validation, predict, settings, directory)
     designs = [("tcn_knyc", 1, None, None, False),
                ("tcn_network", len(stations), None, None, False),
@@ -205,7 +206,9 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
                ("stgnn_dynamic", len(stations), "dynamic", None, False)]
     if asos_checkpoint is not None:
         designs.append(("tcn_asos_pretrained", 1, None, None, False))
-    if stitched is not None:
+    if ifs_inputs is not None:
+        designs.extend(ifs_inputs)
+    elif stitched is not None:
         designs.extend([("stgnn_stitched", len(stations), "dynamic", stitched, False),
                         ("mos_stgnn_stitched", len(stations), "dynamic", stitched_mos, False)])
     elif not observation_only:
@@ -222,7 +225,11 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         if only is not None and name not in only:
             continue
         available = np.isfinite(history[:, -1, 0, 0])
-        if stitched is not None:
+        if ifs_inputs is not None:
+            available = np.isfinite(future).any(axis=(1, 2))
+            if residual:
+                available &= np.isfinite(base)
+        elif stitched is not None:
             available = np.ones(len(frame), dtype=bool)
         elif future is not None:
             available = np.isin(np.arange(len(frame)), list(future))
@@ -296,7 +303,7 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
                 optimizer.step()
             model.eval()
             with torch.no_grad():
-                if stitched is None:
+                if stitched is None and (ifs_inputs is None or residual):
                     score = float(np.mean([loss(batch(ids)[0], ids).item()
                                            for ids in np.array_split(val_ids, max(1, len(val_ids) // 256))]))
                 else:
@@ -310,10 +317,15 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         model.load_state_dict(best)
         elapsed = perf_counter() - t0
         artifact = directory / f"{name}.pt"
-        torch.save(dict(state=best, architecture=arch, means=means, scales=scales, aux_mean=aux_mean,
+        from ..store import atomic
+
+        saved = dict(state=best, architecture=arch, means=means, scales=scales, aux_mean=aux_mean,
                         aux_scale=aux_scale, future_mean=future_mean, future_scale=future_scale,
                         center=center, scale=scale, station_ids=stations[:n_stations], levels=levels,
-                        residual_base="nwp__stitched_point" if residual else None, node_fields=NODE), artifact)
+                        residual_base=base_field if residual else None, node_fields=NODE)
+        if ifs_inputs is not None:
+            saved["source"] = "ifs_hres_single_runs"
+        atomic(artifact, lambda path: torch.save(saved, path))
         started = perf_counter()
         with torch.inference_mode():
             results = [batch(ids) for ids in np.array_split(predict_ids, max(1, int(np.ceil(len(predict_ids) / 256))))]
@@ -326,7 +338,8 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         single_ms = (perf_counter() - started) * 100
         draws = constrain(quantile_samples(q, levels, settings["samples"]), observed[use],
                           settings["target"], settings["measurement_slack_f"])
-        metric = {"validation_pinball": best_loss * scale} if stitched is None else {"validation_crps": best_loss}
+        metric = ({"validation_pinball": best_loss * scale} if stitched is None and (ifs_inputs is None or residual)
+                  else {"validation_crps": best_loss})
         details = dict(train_days=days, train_rows=len(fit_ids), validation_rows=len(val_ids),
                        epoch=epoch_used, train_seconds=elapsed,
                        batch_seconds=batch_seconds, single_ms=single_ms, inference_rows=len(predict_ids),

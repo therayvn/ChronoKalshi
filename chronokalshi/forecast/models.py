@@ -74,10 +74,10 @@ def calibration_groups(frame):
     return frame.stage.to_numpy()
 
 
-def residual_samples(frame, validation, train_predictions, prediction, settings):
+def fit_residual_samples(frame, validation, train_predictions, settings):
     indices = np.flatnonzero(validation & np.isfinite(train_predictions) & frame.actual.notna().to_numpy())
     if not len(indices):
-        return {}
+        return None
     calibration = frame.loc[indices, ["stage", "day", "actual", "minutes_left"]].copy()
     calibration["error"] = calibration.actual - train_predictions[indices]
     calibration["lead_bin"] = calibration.minutes_left // 180
@@ -86,9 +86,6 @@ def residual_samples(frame, validation, train_predictions, prediction, settings)
              for key, group in calibration.groupby("stage") if group.day.nunique() >= 3}
     lead = {(key, horizon): empirical_pool(group.error, settings["samples"])
             for (key, horizon), group in calibration.groupby(["stage", "lead_bin"]) if group.day.nunique() >= 4}
-    stages = calibration_groups(frame)
-    observed = frame.observed_extreme.to_numpy()
-    horizons = frame.minutes_left.to_numpy() // 180
     regime = frame.available_regime.to_numpy() if "available_regime" in frame else np.full(len(frame), "")
     calibration["available_regime"] = regime[indices]
     conditioned = {}
@@ -98,10 +95,26 @@ def residual_samples(frame, validation, train_predictions, prediction, settings)
             if days >= 20:
                 shrink = days / (days + 20)
                 conditioned[key] = shrink * (empirical_pool(group.error, settings["samples"]) - stage[key[0]])
+    return pooled, stage, lead, conditioned
+
+
+def apply_residual_samples(frame, prediction, settings, fitted):
+    if fitted is None:
+        return {}
+    pooled, stage, lead, conditioned = fitted
+    stages = calibration_groups(frame)
+    observed = frame.observed_extreme.to_numpy()
+    horizons = frame.minutes_left.to_numpy() // 180
+    regime = frame.available_regime.to_numpy() if "available_regime" in frame else np.full(len(frame), "")
     return {i: limited(prediction[i] + lead.get((stages[i], horizons[i]), stage.get(stages[i], pooled))
                        + conditioned.get((stages[i], regime[i]), 0.),
                        observed[i], settings["target"], settings["measurement_slack_f"])
             for i in np.flatnonzero(np.isfinite(prediction))}
+
+
+def residual_samples(frame, validation, train_predictions, prediction, settings):
+    return apply_residual_samples(frame, prediction, settings,
+                                  fit_residual_samples(frame, validation, train_predictions, settings))
 
 
 def statistical(frame, train, validation, predict, settings, label_history=None):
@@ -224,7 +237,8 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
     levels = np.asarray(settings["quantiles"])
     y = frame.actual.to_numpy()
     observed = frame.observed_extreme.to_numpy()
-    base = frame.nwp__stitched_point.to_numpy()
+    base_field = "raw_ifs_archived_hours" if "ifs" in settings else "nwp__stitched_point"
+    base = frame[base_field].to_numpy()
     has_nwp = np.isfinite(base)
     output, importance = [], []
     for design in designs:
@@ -314,8 +328,14 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
             single_ms = (perf_counter() - single_started) * 200
             name = f"{family}_{design}_{run}"
             artifact = directory / f"{name}.joblib"
-            dump(dict(point=primary, quantiles=quantile_models, features=columns, levels=levels,
-                      residual_base="nwp__stitched_point" if design == "residual" else None), artifact, compress=2)
+            saved = dict(point=primary, quantiles=quantile_models, features=columns, levels=levels,
+                         residual_base=base_field if design == "residual" else None)
+            calibrator = fit_residual_samples(frame, check, point_masked, settings)
+            if "ifs" in settings:
+                saved["calibration"] = calibrator
+            from ..store import atomic
+
+            atomic(artifact, lambda path: dump(saved, path, compress=2))
             details = dict(train_days=days, train_rows=int(fit.sum()), validation_rows=int(check.sum()),
                            depth=depth, validation_selection_loss=losses[depth], train_seconds=train_seconds,
                            batch_seconds=batch_seconds, single_ms=single_ms, inference_rows=int(use.sum()),
@@ -330,7 +350,7 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
                 details["distribution_seconds"] = perf_counter() - started
                 output.append(Prediction(name, family, "quantile", dict(zip(np.flatnonzero(use), draws)),
                                          predict, point_map, details=details))
-            calibrated = residual_samples(frame, check, point_masked, point_masked, settings)
+            calibrated = apply_residual_samples(frame, point_masked, settings, calibrator)
             calibrated_name = name + "_residual_calibrated" if quantile_models or omitted else name
             output.append(Prediction(calibrated_name, family, "validation_residual", calibrated,
                                      predict, point_map, details=details))

@@ -12,6 +12,8 @@ The [full-year probabilistic evaluation](07_extended_probabilistic_model_evaluat
 
 The [Full GNN experiment](09_full_gnn_research.ipynb) extends the archived Central Park GNN with a 24-hour station-level NWP trajectory. The [architecture and replay guide](docs/full_gnn.md) covers training, the ensemble comparison, and potential look-ahead bias from stitched historical NWP.
 
+The [IFS HRES single-run evaluation](11_ifs_single_run_evaluation.ipynb) is the active Central Park daily maximum benchmark. It uses 00Z and 12Z runs from the normalized IFS archive and keeps the historical experiments reproducible. See the [benchmark guide](docs/ifs_forecast.md) for training, replay, and the archive coverage limits.
+
 Run `python -m chronokalshi ifs-single-runs` to estimate quota for the 00 and 12 UTC IFS HRES temperature runs. Add `--apply --max-phase 2` to backfill the first 24 forecast hours for KNYC, then use remaining quota for the other stations. [Ingestion guide](docs/ifs_single_runs.md) · [Monitoring notebook](10_ifs_single_run_ingestion.ipynb)
 
 1. [Model training](03_model_training.ipynb)

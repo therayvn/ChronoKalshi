@@ -52,6 +52,7 @@ def parser():
     ifs.add_argument("--apply", action="store_true", help="Send requests after displaying the quota estimate")
     ifs.add_argument("--max-phase", type=int, choices=range(1, 5), default=1)
     ifs.add_argument("--max-requests", type=int, help="Additional HTTP attempt cap for this invocation")
+    ifs.add_argument("--horizon-hours", type=int, help="Override the configured number of hourly leads per run")
 
     kalshi = commands.add_parser("kalshi", help="Download public contract metadata and market history")
     add_dates(kalshi)
@@ -100,6 +101,8 @@ def main(argv=None):
     if command == "ifs-single-runs":
         from .ifs_ingest import run
 
+        if args.horizon_hours is not None:
+            config.setdefault("ifs_single_runs", {})["horizon_hours"] = args.horizon_hours
         return run(lake, config, apply=args.apply, max_phase=args.max_phase, max_requests=args.max_requests)
     if command == "geography":
         if args.environmental or not args.impervious or not (lake.root / "metadata/stations.parquet").exists():

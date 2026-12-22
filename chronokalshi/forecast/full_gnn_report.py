@@ -230,6 +230,8 @@ def listed_brackets(lake, rows, forecasts, settings):
                               contracts.settlement_value_dollars_numeric.isin([0, 1])]
     grid = support(settings)
     data = []
+    availability = {name: pmf.sum(axis=1) > .99 for name, pmf in forecasts.items()}
+    by_day = rows.groupby("day", sort=False).indices
     for contract in contracts.itertuples(index=False):
         floor, cap = contract.floor_strike_numeric, contract.cap_strike_numeric
         if contract.strike_type == "between" and pd.notna(floor) and pd.notna(cap):
@@ -240,10 +242,11 @@ def listed_brackets(lake, rows, forecasts, settings):
             bracket = grid < cap
         else:
             continue
-        ids = (rows.day.eq(contract.contract_day) & rows.issue_at.ge(contract.created_time)).to_numpy()
+        ids = by_day[contract.contract_day]
+        ids = ids[rows.issue_at.iloc[ids].ge(contract.created_time).to_numpy()]
         for name, pmf in forecasts.items():
-            use = ids & (pmf.sum(axis=1) > .99)
-            if not use.any():
+            use = ids[availability[name][ids]]
+            if not len(use):
                 continue
             probability = pmf[use][:, bracket].sum(axis=1)
             truth = contract.settlement_value_dollars_numeric

@@ -62,6 +62,13 @@ class Trajectory:
     settlement_day: np.ndarray
     # [issue, model], identical across the trajectory from a single run.
     initialization_age: np.ndarray
+    initialization_at: np.ndarray | None = None
+    available_at: np.ndarray | None = None
+    availability_basis: np.ndarray | None = None
+
+    @property
+    def lead_hours(self):
+        return self.relative_hours[..., None] + self.initialization_age[:, None, :]
 
     @property
     def mask(self):
