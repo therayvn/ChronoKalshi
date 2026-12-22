@@ -18,6 +18,8 @@ chronokalshi = "chronokalshi.cli:main"
 chronokalshi-forecast = "chronokalshi.forecast.ifs_run:main"
 chronokalshi-forecast-replay = "chronokalshi.forecast.ifs_inference:main"
 chronokalshi-full-gnn = "chronokalshi.forecast.full_gnn_run:main"
+chronokalshi-boosted-gnn = "chronokalshi.forecast.boosted_gnn_run:main"
+chronokalshi-boosted-gnn-replay = "chronokalshi.forecast.boosted_gnn_inference:main"
 
 [project.optional-dependencies]
 forecast = [

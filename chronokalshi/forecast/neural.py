@@ -69,15 +69,18 @@ class TemporalModel(nn.Module):
         else:
             weights = None
             combined = self.mix(encoded.reshape(b, -1))
-        quantiles = self.head(torch.cat([center, combined, aux], dim=-1))
+        decoder_input = torch.cat([center, combined, aux], dim=-1)
         if trace:
             if not self.graph:
                 raise ValueError("Graph traces require a graph checkpoint")
+            decoder = self.head[1](self.head[0](decoder_input))
+            quantiles = self.head[2](decoder)
             return quantiles, dict(edge_inputs=edges, node_embedding=encoded, logits=logits,
+                center_embedding=center, spatial_embedding=combined, decoder=decoder,
                 edge_hidden=self.edge_score[1](self.edge_score[0](edges)),
                 edge_bias=self.edge_score(edges).squeeze(-1), attention=weights,
                 messages=weights.unsqueeze(-1) * encoded)
-        return quantiles, weights
+        return self.head(decoder_input), weights
 
 
 def _scaled(block, fit, axis):
@@ -182,7 +185,7 @@ def station_mos(frame, future, train, validation, predict, settings, directory):
 
 def neural_models(frame, products, geography, edges, train, validation, predict, settings, directory,
                   *, pretrain=None, observation_only=False, stitched=None, stitched_mos=None,
-                  asos_checkpoint=None, only=None, ifs_inputs=None):
+                  asos_checkpoint=None, only=None, ifs_inputs=None, static_future=None):
     torch.manual_seed(settings["seed"])
     torch.set_num_threads(settings["threads"])
     stations = settings["station_ids"]
@@ -202,7 +205,7 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
         frame, nwp, train, validation, predict, settings, directory)
     designs = [("tcn_knyc", 1, None, None, False),
                ("tcn_network", len(stations), None, None, False),
-               ("stgnn_static", len(stations), "static", None, False),
+               ("stgnn_static", len(stations), "static", static_future, False),
                ("stgnn_dynamic", len(stations), "dynamic", None, False)]
     if asos_checkpoint is not None:
         designs.append(("tcn_asos_pretrained", 1, None, None, False))
@@ -230,6 +233,9 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
             if residual:
                 available &= np.isfinite(base)
         elif stitched is not None:
+            available = np.ones(len(frame), dtype=bool)
+        elif future is static_future and static_future is not None:
+            # The observation encoder also serves issues with missing NWP leads.
             available = np.ones(len(frame), dtype=bool)
         elif future is not None:
             available = np.isin(np.arange(len(frame)), list(future))

@@ -105,7 +105,7 @@ def _neural(artifact, frame, products, settings):
     return dist.median, dist
 
 
-def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256):
+def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256, model=None, trace=False):
     """Run the saved temporal model using the same normalization as training."""
     import torch
 
@@ -113,9 +113,10 @@ def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256)
     from .neural import TemporalModel
 
     arch = saved["architecture"]
-    model = TemporalModel(**arch)
-    model.load_state_dict(saved["state"])
-    model.eval()
+    if model is None:
+        model = TemporalModel(**arch)
+        model.load_state_dict(saved["state"])
+        model.eval()
     positions = [settings["station_ids"].index(key) for key in saved["station_ids"]]
     if arch["future_fields"] and future is None:
         raise ValueError("The checkpoint requires its original NWP feature schema")
@@ -126,7 +127,7 @@ def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256)
             result = np.concatenate([result, np.isfinite(values)], axis=-1)
         return torch.as_tensor(result, dtype=torch.float32)
 
-    out = []
+    out, traces = [], {}
     for first in range(0, len(frame), batch_size):
         batch = frame.iloc[first:first + batch_size]
         history = np.stack(batch.history).reshape(len(batch), settings["context_steps"],
@@ -138,13 +139,19 @@ def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256)
         nwp = (np.empty((len(batch), len(positions), 0), dtype="float32") if future is None else
                future[first:first + len(batch), positions])
         with torch.inference_mode():
-            q, _ = model(normalize(history, saved["means"], saved["scales"], mask=True),
+            q, details = model(normalize(history, saved["means"], saved["scales"], mask=True),
                          normalize(common.to_numpy(), saved["aux_mean"], saved["aux_scale"]),
                          normalize(nwp, saved["future_mean"], saved["future_scale"], mask=True),
-                         torch.as_tensor(state, dtype=torch.float32))
+                         torch.as_tensor(state, dtype=torch.float32), trace=trace)
+        if trace:
+            for key, tensor in details.items():
+                traces.setdefault(key, []).append(tensor.numpy())
         shift = batch[saved["residual_base"]].to_numpy()[:, None] if saved["residual_base"] else 0.
         out.append(q.numpy() * saved["scale"] + saved["center"] + shift)
-    return np.concatenate(out)
+    quantiles = np.concatenate(out)
+    if trace:
+        return quantiles, {key: np.concatenate(parts) for key, parts in traces.items()}
+    return quantiles
 
 
 def main():

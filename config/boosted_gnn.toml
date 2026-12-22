@@ -1,0 +1,15 @@
+[experiment]
+encoder_validation_start = "2024-11-01"
+correction_start = "2024-12-01"
+encoder_epochs = 8
+alternate_seed = 73
+gate_penalty = 0.035
+
+[trees]
+n_estimators = 72
+max_depth = 3
+learning_rate = 0.07
+max_bin = 64
+min_child_weight = 12
+reg_lambda = 8.0
+colsample_bytree = 0.75
