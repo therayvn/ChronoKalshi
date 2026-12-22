@@ -22,6 +22,27 @@ class ClockBlend:
         return self.early_gnn + fraction * (self.late_gnn - self.early_gnn)
 
 
+@dataclass(frozen=True)
+class SmoothClockBlend:
+    """Cubic smoothstep blend with zero-slope endpoints across a wider window."""
+
+    start: float = 8.
+    end: float = 16.
+    early_gnn: float = .25
+    late_gnn: float = .75
+
+    def __post_init__(self):
+        if not np.isfinite(self.start) or not np.isfinite(self.end) or self.start >= self.end:
+            raise ValueError("The smooth clock blend requires finite start < end")
+        if not 0 <= self.early_gnn <= self.late_gnn <= 1:
+            raise ValueError("Smooth clock blend weights must satisfy 0 <= early <= late <= 1")
+
+    def gnn_weight(self, slot):
+        fraction = np.clip((np.asarray(slot) - self.start) / (self.end - self.start), 0, 1)
+        eased = fraction * fraction * (3 - 2 * fraction)
+        return self.early_gnn + eased * (self.late_gnn - self.early_gnn)
+
+
 def pool_pair(xgboost, static_gnn, gnn_weight):
     """Mix aligned PMFs. An all-zero row signals a missing forecast."""
     have_xgb = xgboost.any(axis=1)
