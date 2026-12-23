@@ -12,7 +12,9 @@ The [full-year probabilistic evaluation](07_extended_probabilistic_model_evaluat
 
 The [Full GNN experiment](09_full_gnn_research.ipynb) extends the archived Central Park GNN with a 24-hour station-level NWP trajectory. The [architecture and replay guide](docs/full_gnn.md) covers training, the ensemble comparison, and potential look-ahead bias from stitched historical NWP.
 
-The [Boosted GNN evaluation](boosted_gnn_evaluation.ipynb) compares quantile-specific XGBoost corrections to the archived eight-hour smooth blend. The [Boosted GNN guide](docs/boosted_gnn.md) documents its frozen encoder, training calendar, and replay interface.
+The [Crazy 8 NWP benchmark](14_crazy_8_nwp_benchmark.ipynb) evaluates the frozen eight-hour blend against the Historical Forecast API for ECMWF AIFS Single, ECMWF IFS HRES, NOAA HRRR, and NOAA GFS. It reads the settled IFS benchmark schedule and component PMFs from the local lake and caches missing KNYC trajectories. Set `CRAZY8_DOWNLOAD=0` to reproduce the notebook using local data only. `CRAZY8_ARCHIVE_THROUGH` overrides the acquisition cutoff without changing the held-out calendar.
+
+The [Boosted GNN evaluation](boosted_gnn_evaluation.ipynb) compares quantile-specific XGBoost corrections to Crazy 8. The [Boosted GNN guide](docs/boosted_gnn.md) documents its frozen encoder, training calendar, and replay interface.
 
 The [IFS HRES single-run evaluation](11_ifs_single_run_evaluation.ipynb) is the active Central Park daily maximum benchmark. It uses 00Z and 12Z runs from the normalized IFS archive and keeps the historical experiments reproducible. See the [benchmark guide](docs/ifs_forecast.md) for training, replay, and the archive coverage limits.
 

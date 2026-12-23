@@ -9,6 +9,10 @@ import pandas as pd
 from .blending import day_weights, fit_pool
 
 
+CRAZY8 = "Crazy 8"
+LEGACY_CRAZY8 = "8-Hour Smooth Blend"
+
+
 @dataclass(frozen=True)
 class ClockBlend:
     """Static GNN weight ramps over four hours around the Eastern-time midpoint."""

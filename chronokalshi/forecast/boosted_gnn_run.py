@@ -157,22 +157,27 @@ def archive_models(lake, benchmark, output, frame, settings):
     for key, source in names.items():
         atomic(output / "models" / key, lambda tmp: copyfile(source, tmp))
     original = load(output / "models/archive_xgb.joblib")["features"]
-    grid = np.arange(settings["outcome_min"] - 1, settings["outcome_max"] + 2)
+    return original, archive_mass(benchmark, frame, settings)
+
+
+def archive_mass(benchmark, frame, settings):
+    """Read and blend the frozen component PMFs on the full saved schedule."""
+    bins = settings["outcome_max"] - settings["outcome_min"] + 3
     keys = pd.MultiIndex.from_frame(frame[KEY])
     archived = {}
     for name, artifact in ARCHIVE.items():
         saved = pd.read_parquet(benchmark / "predictions" / f"{artifact}.parquet", columns=[*KEY, "pmf"])
         ids = keys.get_indexer(pd.MultiIndex.from_frame(saved[KEY]))
         pmf = np.stack(saved.pmf)
-        if ((ids < 0).any() or len(set(ids)) != len(ids) or pmf.shape[1] != len(grid)
+        if ((ids < 0).any() or len(set(ids)) != len(ids) or pmf.shape[1] != bins
                 or not np.isfinite(pmf).all() or (pmf < 0).any() or not np.allclose(pmf.sum(axis=1), 1.)):
             raise ValueError(f"Invalid archive rows for {name}")
-        mass = np.zeros((len(frame), len(grid)), dtype=np.float32)
+        mass = np.zeros((len(frame), bins), dtype=np.float32)
         mass[ids] = pmf
         archived[name] = mass
     archived[hybrid.BLEND] = hybrid.pool_pair(archived[hybrid.XGB], archived[hybrid.STATIC],
         hybrid.SMOOTH.gnn_weight(hybrid.clock_slot(frame)))
-    return original, archived
+    return archived
 
 
 def variant_specs(design, groups, original, *, alternate_seed):

@@ -1,6 +1,6 @@
 # Boosted GNN
 
-Boosted GNN forecasts the official Central Park settlement-day maximum on the IFS Single Runs benchmark calendar. The standalone XGBoost, standalone Static GNN and smooth-blend PMFs come from the archived benchmark. The hybrid uses the Static GNN architecture and provides a frozen-encoder control with the same early fit period as the connected variants.
+Boosted GNN forecasts the official Central Park settlement-day maximum on the IFS Single Runs benchmark calendar. Crazy 8 pools the archived calibrated XGBoost residual and standalone Static GNN PMFs using the fixed eight-hour smoothstep. The hybrid uses the Static GNN architecture and provides a frozen-encoder control with the same early fit period as the connected variants.
 
 ```mermaid
 flowchart LR
@@ -31,6 +31,7 @@ Run these commands from the repository root with the forecast dependencies insta
 ```powershell
 python -m chronokalshi.forecast.boosted_gnn_run
 python -m chronokalshi.forecast.boosted_gnn_inference --day 2026-10-18 --issue 2026-10-18T12:00:00-04:00
+python -m chronokalshi.forecast.boosted_gnn_inference --day 2026-10-18 --issue 2026-10-18T12:00:00-04:00 --model "Crazy 8"
 ```
 
 The training command writes a separate bundle under `data/forecast/boosted_gnn_max`. Use `--lake`, `--benchmark`, `--output` and `--config` to select alternate local paths. The completed bundle includes encoder weights and normalization, native XGBoost tree files, feature order, fitted weight parameters, and copies of the two benchmark checkpoints for unified replay. The source benchmark forecasts supply the historical comparison. Replay applies the benchmark timing rules, excludes retrospective IFS issues by default, and accepts `--hindcast` for research replay. It returns PMFs on the ordered integer support with tail categories. An unavailable standalone forecast returns `null`.
@@ -50,11 +51,11 @@ The benchmark's initialized IFS archive includes retrospective hindcast periods 
 
 ## Initial result
 
-Keep the eight-hour smooth blend for production. Across 8,794 matched operational-era issues on 259 target dates, the smooth blend scored 1.453°F CRPS. Validation selected V4, which scored 1.804°F on those issues. Its CRPS was 0.351°F higher, with a paired seven-day block 95% interval of 0.222–0.434°F higher. V4 trailed the blend in all nine evaluated months.
+Keep Crazy 8 for production in this comparison. Across 8,794 matched operational-era issues on 259 target dates, Crazy 8 scored 1.453°F CRPS. Validation selected V4, which scored 1.804°F on those issues. Its CRPS was 0.351°F higher, with a paired seven-day block 95% interval of 0.222–0.434°F higher. V4 trailed Crazy 8 in all nine evaluated months.
 
 | Model | Operational CRPS (°F) |
 | --- | ---: |
-| 8-Hour Smooth Blend | 1.453 |
+| Crazy 8 | 1.453 |
 | Standalone XGBoost | 1.685 |
 | Static GNN | 1.707 |
 | Frozen Hybrid GNN | 1.895 |

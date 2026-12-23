@@ -10,7 +10,7 @@ from scipy.special import expit, logit
 import torch
 from xgboost import Booster, DMatrix, XGBRegressor
 
-from .clock_blend import SmoothClockBlend, pool_pair
+from .clock_blend import CRAZY8, LEGACY_CRAZY8, SmoothClockBlend, pool_pair
 from .distributions import constrain
 from .extended_metrics import KEY, clock_slot
 from .full_gnn import settlement_mass
@@ -20,7 +20,7 @@ from .neural import TemporalModel
 
 XGB = "XGBoost"
 STATIC = "Static GNN"
-BLEND = "8-Hour Smooth Blend"
+BLEND = CRAZY8
 FROZEN = "Frozen Hybrid GNN"
 V1, V2, V3, V4 = (f"Boosted GNN V{i}" for i in range(1, 5))
 FIXED = "Fixed correction"
@@ -335,6 +335,7 @@ class BoostedGNN:
     def predict(self, frame, provider, anchors, models=None):
         if models is None:
             models = (XGB, STATIC, BLEND, FROZEN, V1, V2, V3, V4)
+        models = tuple(BLEND if name == LEGACY_CRAZY8 else name for name in models)
         results = {}
         if any(name in (XGB, STATIC, BLEND) for name in models):
             results.update({name: pmf for name, pmf in
