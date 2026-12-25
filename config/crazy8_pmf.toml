@@ -1,0 +1,18 @@
+[calendar]
+start = "2021-03-23"
+end = "2026-12-17"
+validation_start = "2026-09-01"
+test_start = "2026-10-01"
+fold_starts = ["2024-07-01", "2025-01-01", "2025-07-01", "2026-01-01", "2026-04-01", "2026-07-01"]
+
+[training]
+seed = 19
+threads = 4
+tree_rounds = 48
+graph_epochs = 8
+batch_size = 256
+bootstrap_draws = 2000
+probability_floors = [0.00001, 0.001, 0.01]
+residual_penalties = [0.0, 0.03, 0.3, 3.0]
+# Integer cross-entropy, integer RPS, bucket Brier, bucket cross-entropy.
+settlement_weights = [[1.0, 0.2, 0.2, 0.2], [0.5, 0.2, 1.0, 0.5], [0.2, 0.1, 2.0, 0.5]]

@@ -16,6 +16,8 @@ The [Crazy 8 NWP benchmark](14_crazy_8_nwp_benchmark.ipynb) evaluates the frozen
 
 The [Boosted GNN evaluation](boosted_gnn_evaluation.ipynb) compares quantile-specific XGBoost corrections to Crazy 8. The [Boosted GNN guide](docs/boosted_gnn.md) documents its frozen encoder, training calendar, and replay interface.
 
+The [Crazy 8 probability evaluation](16_crazy8_probability_evaluation.ipynb) compares direct integer PMFs, settlement calibration, and market residuals against the frozen Crazy 8 and Kalshi baselines. The [research report](docs/crazy8_probability.md) documents the training command and common operational test sample.
+
 The [IFS HRES single-run evaluation](11_ifs_single_run_evaluation.ipynb) is the active Central Park daily maximum benchmark. It uses 00Z and 12Z runs from the normalized IFS archive and keeps the historical experiments reproducible. See the [benchmark guide](docs/ifs_forecast.md) for training, replay, and the archive coverage limits.
 
 Run `python -m chronokalshi ifs-single-runs` to estimate quota for the 00 and 12 UTC IFS HRES temperature runs. Add `--apply --max-phase 2` to backfill the first 24 forecast hours for KNYC, then use remaining quota for the other stations. [Ingestion guide](docs/ifs_single_runs.md) · [Monitoring notebook](10_ifs_single_run_ingestion.ipynb)
