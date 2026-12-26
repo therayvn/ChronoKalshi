@@ -30,6 +30,7 @@ GRIB_FIELDS = {
     ("DLWRF", "surface"): "longwave_radiation",
     ("TCDC", "entire atmosphere"): "cloud_cover",
     ("LCDc", "low cloud layer"): "cloud_cover_low",
+    ("LCDC", "low cloud layer"): "cloud_cover_low",
     ("MCDC", "middle cloud layer"): "cloud_cover_mid",
     ("HCDC", "high cloud layer"): "cloud_cover_high",
     ("TCDC", "low cloud layer"): "cloud_cover_low",
@@ -178,7 +179,7 @@ def ingest_open_meteo(lake, config, stations, *, start=None, end=None, refresh=F
     return run_jobs(lake, source, jobs, download, 1)
 
 
-def indexed_ranges(lines, fields):
+def indexed_ranges(lines, fields, *, hrrr_lead=None):
     items = []
     for line in lines:
         parts = line.strip().split(":")
@@ -187,6 +188,20 @@ def indexed_ranges(lines, fields):
     selected = {}
     for index, (first, code, level, step) in enumerate(items):
         variable = GRIB_FIELDS.get((code, level))
+        if hrrr_lead is not None:
+            if (code, level) == ("MSTAV", "0 m underground"):
+                variable = "soil_moisture_availability"
+            elif (code, level) == ("ASNOW", "surface"):
+                variable = "snowfall_run_accumulation"
+            elif (code, level) == ("TSOIL", "0 m underground"):
+                variable = "soil_temperature_0cm"
+            if variable == "precipitation" and hrrr_lead > 0:
+                if step != f"{hrrr_lead - 1}-{hrrr_lead} hour acc fcst":
+                    continue
+            if variable == "snowfall_run_accumulation" and hrrr_lead > 0:
+                duration = (f"{hrrr_lead // 24} day" if hrrr_lead % 24 == 0 else f"{hrrr_lead} hour")
+                if step != f"0-{duration} acc fcst":
+                    continue
         if variable and variable in fields:
             # Use an open-ended Range for the final message.
             end = items[index + 1][0] - 1 if index + 1 < len(items) else None
@@ -217,25 +232,28 @@ def grib_points(path, points, grid_cache):
 def _decode_points(path, points, grid_cache):
     import eccodes
 
-    with path.open("rb") as stream:
-        message = eccodes.codes_grib_new_from_file(stream)
-        if message is None:
-            raise ValueError("Missing selected GRIB message")
-        try:
-            grid = eccodes.codes_get(message, "md5GridSection")
-            if grid not in grid_cache:
-                grid_cache[grid] = [
-                    eccodes.codes_grib_find_nearest(message, point.latitude, point.longitude)[0]
-                    for point in points.itertuples(index=False)
-                ]
-            nearest = grid_cache[grid]
-            values = eccodes.codes_get_elements(message, "values", [point["index"] for point in nearest])
-            values = np.asarray(values, dtype=float)
-            missing = eccodes.codes_get(message, "missingValue")
-            values[values == missing] = np.nan
-            return values, nearest, eccodes.codes_get(message, "units")
-        finally:
-            eccodes.codes_release(message)
+    if isinstance(path, bytes):
+        message = eccodes.codes_new_from_message(path)
+    else:
+        with path.open("rb") as stream:
+            message = eccodes.codes_grib_new_from_file(stream)
+    if message is None:
+        raise ValueError("Missing selected GRIB message")
+    try:
+        grid = eccodes.codes_get(message, "md5GridSection")
+        if grid not in grid_cache:
+            grid_cache[grid] = [
+                eccodes.codes_grib_find_nearest(message, point.latitude, point.longitude)[0]
+                for point in points.itertuples(index=False)
+            ]
+        nearest = grid_cache[grid]
+        values = eccodes.codes_get_elements(message, "values", [point["index"] for point in nearest])
+        values = np.asarray(values, dtype=float)
+        missing = eccodes.codes_get(message, "missingValue")
+        values[values == missing] = np.nan
+        return values, nearest, eccodes.codes_get(message, "units")
+    finally:
+        eccodes.codes_release(message)
 
 
 def ingest_grib(lake, config, stations, model, *, start=None, end=None, refresh=False,

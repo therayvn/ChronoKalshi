@@ -57,7 +57,17 @@ python -m unittest discover -s tests -v
 
 Historical defaults, providers, variables, station-specific options, and feature horizons are in [config/history.toml](config/history.toml). Date ranges use inclusive starts and exclusive ends. Run source backfills independently and split large backfills by calendar period. For IEM observations, pass `--stations KNYC KLGA` or add `[observations.minute.stations.KNYC]` with a `start` and `end` in TOML. For provider forecast products, see the per-model settings under `nwp.models`. The CLI accepts `--lake` and `--config` before the subcommand.
 
-Use the native HRRR Zarr archive for complete leads in each selected initialization and indexed GRIB for earlier runs or fields absent from Zarr. These examples make the download size predictable.
+Use `hrrr-native` to populate the nine-station lake for Crazy 8. The default window starts March 22, 2021 and ends before December 17, 2026. The collector checks all 24 UTC cycles. It covers F00–F48 for 00, 06, 12 and 18 UTC, and F00–F18 for the other cycles. Existing station values count toward coverage. The collector reads only the University of Utah Zarr chunks intersecting the station network and fills missing fields or leads from NOAA GRIB2 byte ranges. NOAA supplies F00. An incomplete cycle can be retried by running the same command. [University of Utah HRRR Zarr archive](https://mesowest.utah.edu/html/hrrr/zarr_documentation/) · [NOAA HRRR archive](https://registry.opendata.aws/noaa-hrrr-pds/)
+
+```powershell
+python -m chronokalshi nwp hrrr-native --cycles 0 6 12 18 --fields temperature_2m
+python -m chronokalshi nwp hrrr-native
+python -m chronokalshi nwp hrrr-native --coverage --fields temperature_2m
+```
+
+The normalized rows live under `data/normalized/nwp/source=noaa_hrrr_zarr/model=hrrr/` and `data/normalized/nwp/source=noaa_hrrr_grib/model=hrrr/`, partitioned by UTC initialization month. The combined coverage counts distinct station, initialization, lead, and field combinations. It also reports complete, partial, and missing temperature runs. The combined collector stores point Parquet data and reads the source chunks and GRIB messages in memory. Precipitation uses the native hourly increment, snowfall records the accumulation in meters since initialization, and surface temperature and soil moisture availability retain their distinct native field names. [NOAA GRIB2 moisture parameters](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_table4-2-0-1.shtml)
+
+The individual archive commands allow smaller, source-specific requests and GRIB retrieval from before HRRR v4.
 
 ```powershell
 python -m chronokalshi nwp hrrr-zarr --start 2024-07-01 --end 2024-07-03 --cycles 0

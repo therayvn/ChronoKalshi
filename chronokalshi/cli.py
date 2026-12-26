@@ -40,13 +40,15 @@ def parser():
     obs.add_argument("source", choices=["minute", "noaa-minute", "metar", "cli", "ghcn", "ghcnh"])
     obs.add_argument("--missing-months", action="store_true", help="Request only months without a normalized ASOS partition")
     nwp = archive("nwp", "Download archived weather forecasts at station locations")
-    nwp.add_argument("source", choices=["stitched", "single", "hrrr-zarr", "hrrr-grib", "gefs"])
+    nwp.add_argument("source", choices=["stitched", "single", "hrrr-native", "hrrr-zarr", "hrrr-grib", "gefs"])
     nwp.add_argument("--models", nargs="+")
     nwp.add_argument("--stride", type=int)
     nwp.add_argument("--fields", nargs="+")
     nwp.add_argument("--cycles", nargs="+", type=int)
     nwp.add_argument("--leads", nargs="+", type=int)
     nwp.add_argument("--members", nargs="+")
+    nwp.add_argument("--workers", type=int, help="Concurrent native HRRR archive runs")
+    nwp.add_argument("--coverage", action="store_true", help="Count native HRRR coverage without downloading")
 
     ifs = commands.add_parser("ifs-single-runs", help="Plan or ingest prioritized IFS HRES single runs")
     ifs.add_argument("--apply", action="store_true", help="Send requests after displaying the quota estimate")
@@ -131,6 +133,15 @@ def main(argv=None):
             failures = ingest_open_meteo(lake, config, stations, **period, only=args.models,
                                          single=args.source == "single", cycles=args.cycles,
                                          stride=args.stride, fields=args.fields)
+        elif args.source == "hrrr-native":
+            from .hrrr_native import backfill
+
+            defaults = config["nwp"]["hrrr"]
+            failures = backfill(
+                lake, stations, start=args.start or defaults["native_start"], end=args.end or defaults["end"],
+                cycles=args.cycles, leads=args.leads, field_names=args.fields, stride=args.stride or 1,
+                workers=args.workers or 12, refresh=args.refresh, coverage=args.coverage,
+            )
         elif args.source == "hrrr-zarr":
             failures = ingest_zarr(
                 lake, config, stations, start=args.start or "2018-07-12", end=args.end or config["nwp"]["hrrr"]["end"],

@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import numpy as np
@@ -8,6 +9,7 @@ import pandas as pd
 from chronokalshi.explore import indicative_distribution, observed_panel
 from chronokalshi.features import analysis_targets, causal_report_samples, causal_samples, station_reports, weather_day
 from chronokalshi.asos_native import native_page
+from chronokalshi.hrrr_native import backfill
 from chronokalshi.markets import market_event_times
 from chronokalshi.nwp import indexed_ranges, open_meteo_frame
 from chronokalshi.store import Lake, months, utc
@@ -143,6 +145,60 @@ class DataContracts(unittest.TestCase):
             "3:2000:d=2024010100:OTHER:surface:1 hour fcst:",
         ]
         self.assertEqual(indexed_ranges(lines, {"temperature_2m"})["temperature_2m"][:2], (0, 933))
+
+    def test_native_hrrr_selects_hourly_precipitation_and_run_snowfall(self):
+        lines = [
+            "1:0:d=2026121600:APCP:surface:0-1 day acc fcst:",
+            "2:900:d=2026121600:APCP:surface:23-24 hour acc fcst:",
+            "3:1200:d=2026121600:ASNOW:surface:0-1 day acc fcst:",
+        ]
+        selected = indexed_ranges(lines, {"precipitation", "snowfall_run_accumulation"}, hrrr_lead=24)
+        self.assertEqual(selected["precipitation"], (900, 1199, "23-24 hour acc fcst"))
+        self.assertEqual(selected["snowfall_run_accumulation"], (1200, None, "0-1 day acc fcst"))
+
+    def test_native_hrrr_fills_exact_gaps_and_resumes_from_parquet(self):
+        import shutil
+
+        root = Path("tests") / f"hrrr-{uuid4().hex}"
+        lake = Lake(root)
+        self.addCleanup(shutil.rmtree, root)
+        points = pd.DataFrame({"station": ["KNYC", "KLGA"], "latitude": [40.78, 40.78],
+                               "longitude": [-73.97, -73.88]})
+        lake.write("metadata/stations.parquet", points, ["station"])
+
+        def rows(init, lead, fields, source):
+            return pd.DataFrame({field: [275., 276.] for field in fields}).assign(
+                station=points.station, init_at=init, valid_at=init + pd.Timedelta(hours=lead),
+                lead_minutes=lead * 60, run_key=init.isoformat(), member="deterministic",
+                product="native_forecast", source=source,
+            )
+
+        def zarr(init, *_args, **_kwargs):
+            if init.hour == 0:
+                return rows(init, 1, ["temperature_2m"], "noaa_hrrr_zarr")
+            return pd.DataFrame()
+
+        calls = {}
+
+        def grib(_lake, _points, init, lead, fields, _cache):
+            calls[init.hour, lead] = fields
+            return rows(init, lead, fields, "noaa_hrrr_grib")
+
+        options = dict(start="2026-12-16", end="2026-12-17", cycles=[0, 23], leads=[1, 48],
+                       field_names=["temperature_2m", "dew_point_2m"], workers=1)
+        with patch("chronokalshi.hrrr_native.hrrr_zarr.forecast_points", side_effect=zarr) as zarr_read, patch(
+                "chronokalshi.hrrr_native.noaa_points", side_effect=grib):
+            self.assertEqual(backfill(lake, list(points.station), **options), 0)
+            self.assertEqual(calls, {
+                (0, 1): {"dew_point_2m"},
+                (0, 48): {"temperature_2m", "dew_point_2m"},
+                (23, 1): {"temperature_2m", "dew_point_2m"},
+            })
+            calls.clear()
+            zarr_read.reset_mock()
+            self.assertEqual(backfill(lake, list(points.station), **options), 0)
+            zarr_read.assert_not_called()
+            self.assertEqual(calls, {})
 
     def test_compatible_quotes_generate_normalized_distribution(self):
         markets = pd.DataFrame({"ticker": ["A", "B", "C"], "strike_type": "greater",
