@@ -20,6 +20,7 @@ chronokalshi-forecast-replay = "chronokalshi.forecast.ifs_inference:main"
 chronokalshi-full-gnn = "chronokalshi.forecast.full_gnn_run:main"
 chronokalshi-boosted-gnn = "chronokalshi.forecast.boosted_gnn_run:main"
 chronokalshi-boosted-gnn-replay = "chronokalshi.forecast.boosted_gnn_inference:main"
+chronokalshi-conviction = "chronokalshi.conviction.run:main"
 
 [project.optional-dependencies]
 forecast = [
@@ -27,6 +28,7 @@ forecast = [
     "chronos-forecasting>=3,<4", "ipywidgets>=8", "psutil>=6", "peft>=0.15",
 ]
 explainability = ["umap-learn>=0.5.7"]
+conviction = ["xgboost>=2.1,<4", "scikit-learn>=1.5", "torch>=2.5", "scipy>=1.11", "joblib>=1.3", "threadpoolctl>=3.2"]
 
 [tool.setuptools.packages.find]
 include = ["chronokalshi*"]

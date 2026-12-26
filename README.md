@@ -126,3 +126,7 @@ The station table carries both IEM and GHCN-Daily inventory coordinates and elev
 The audit adds a 2021 annual NLCD impervious estimate from up to 12 public USGS point samples within 2 km of each station. The `impervious_fraction_valid_points` field records support. WorldCover built-up fraction is separately available as a land-cover proxy. [USGS Annual NLCD access](https://www.usgs.gov/centers/eros/science/annual-nlcd-data-access)
 
 © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+
+## Kalshi Conviction Engine
+
+The offline research framework compares Kalshi weather forecasts, execution assumptions, and portfolio strategies on chronological settlement-date splits. See the [research guide](docs/conviction_engine.md) and the [baseline and architecture notebook](17_kalshi_conviction_engine.ipynb).

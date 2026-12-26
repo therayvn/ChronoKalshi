@@ -1,0 +1,83 @@
+[data]
+start = "2024-07-01"
+validation_start = "2026-04-15"
+test_start = "2026-08-01"
+end = "2026-12-17"
+decision_minutes = 5
+quote_age_minutes = 15
+trade_age_minutes = 60
+candle_delay_seconds = 15
+trade_delay_seconds = 5
+observation_delay_minutes = 10
+metar_delay_minutes = 15
+stations = ["KNYC", "KLGA", "KTEB", "KEWR", "KHPN", "KCDW", "KFRG", "KISP", "KSMQ"]
+models = ["ifs", "aifs", "hrrr", "gfs", "rrfs", "gefs"]
+trajectory_hours = 24
+nwp_max_age_hours = 48
+
+[data.nwp_release_hours]
+ifs = 8
+aifs = 8
+hrrr = 3
+gfs = 6
+rrfs = 4
+gefs = 8
+
+[experiment]
+seed = 42
+threads = 4
+training_stride = 6
+sequence_steps = 12
+gru_epochs = 5
+bootstrap_draws = 500
+trees = 100
+
+[portfolio]
+initial_cash = 1000
+max_contract = 12
+max_gross = 30
+max_loss = 15
+max_order = 4
+risk_aversion = 0.25
+cvar_alpha = 0.1
+objective = "cvar"
+
+[mpc]
+scenarios = 256
+horizon_minutes = 120
+checkpoint_minutes = 60
+stop_loss = 0.05
+take_profit = 0.08
+continuation_discount = 0.98
+
+[conviction]
+downside = 0.25
+outcome_uncertainty = 0.10
+model_uncertainty = 0.25
+capital = 0.02
+duration = 0.02
+correlation = 0.10
+similar_conditions = 0.20
+
+[execution]
+latency_seconds = 60
+fee_rate = 0.07
+slippage = 0.01
+impact = 0.0025
+max_fill = 4
+volume_fraction = 0.10
+fallback_half_spread = 0.05
+
+[research]
+horizon_minutes = 60
+replay_stride = 2
+scenario_stride = 12
+scenarios = 32
+validation_days = 107
+min_provider_dates = 20
+min_active_dates = 10
+block_days = 7
+weather_delay_minutes = 30
+turnover_penalty = 0.005
+uncertainty_multiples = [0.0, 0.25, 0.5]
+scenario_widths = [1.0, 1.25, 1.5, 2.0]
