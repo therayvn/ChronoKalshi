@@ -134,3 +134,7 @@ The offline research framework compares Kalshi weather forecasts, execution assu
 ## Market-Implied Opportunity Engine
 
 MIOE evaluates execution, market transitions, conditional calibration, and portfolio decisions on archived daily-high markets. The framework compares quote-backed and scenario results with complete settlement-date validation. [Reproduction and research notebooks](docs/mioe.md) [Final research report](docs/mioe_research_report.md)
+
+## Dynamic event volatility and correlation
+
+The [research notebook](22_dynamic_event_volatility.ipynb) compares walk-forward covariance forecasts, distribution factors, adjacent-bucket hedges, and quote-replay returns for NYC daily-high contracts. Run `python -m chronokalshi.event_surface.run` against the local Conviction dataset and Kalshi archive. The study saves minute panels, horizon labels, and result tables in `data/event_surface`. To rebuild the notebook with fresh outputs, run `python scripts/build_event_surface_notebook.py --execute`.
