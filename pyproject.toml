@@ -21,6 +21,7 @@ chronokalshi-full-gnn = "chronokalshi.forecast.full_gnn_run:main"
 chronokalshi-boosted-gnn = "chronokalshi.forecast.boosted_gnn_run:main"
 chronokalshi-boosted-gnn-replay = "chronokalshi.forecast.boosted_gnn_inference:main"
 chronokalshi-conviction = "chronokalshi.conviction.run:main"
+chronokalshi-mioe = "chronokalshi.mioe.run:main"
 
 [project.optional-dependencies]
 forecast = [
@@ -29,6 +30,7 @@ forecast = [
 ]
 explainability = ["umap-learn>=0.5.7"]
 conviction = ["xgboost>=2.1,<4", "scikit-learn>=1.5", "torch>=2.5", "scipy>=1.11", "joblib>=1.3", "threadpoolctl>=3.2"]
+mioe = ["xgboost>=2.1,<4", "lightgbm>=4.5", "scikit-learn>=1.5", "scipy>=1.11", "threadpoolctl>=3.2"]
 
 [tool.setuptools.packages.find]
 include = ["chronokalshi*"]

@@ -130,3 +130,7 @@ The audit adds a 2021 annual NLCD impervious estimate from up to 12 public USGS 
 ## Kalshi Conviction Engine
 
 The offline research framework compares Kalshi weather forecasts, execution assumptions, and portfolio strategies on chronological settlement-date splits. See the [research guide](docs/conviction_engine.md) and the [baseline and architecture notebook](17_kalshi_conviction_engine.ipynb).
+
+## Market-Implied Opportunity Engine
+
+MIOE evaluates execution, market transitions, conditional calibration, and portfolio decisions on archived daily-high markets. The framework compares quote-backed and scenario results with complete settlement-date validation. [Reproduction and research notebooks](docs/mioe.md) [Final research report](docs/mioe_research_report.md)

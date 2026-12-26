@@ -1,0 +1,58 @@
+[calendar]
+start = "2024-07-01"
+validation_start = "2026-04-15"
+test_start = "2026-08-01"
+end = "2026-12-17"
+fold_days = 60
+embargo_days = 1
+
+[market]
+candle_delay_seconds = 15
+trade_delay_seconds = 5
+execution_quote_age_minutes = 2
+valuation_quote_age_minutes = 15
+forecast_age_minutes = 90
+minimum_reference_fraction = 0.5
+
+[model]
+seed = 42
+threads = 4
+training_minutes = 60
+decision_minutes = 60
+trees = 55
+min_train_days = 60
+residual_penalty = 0.18
+neural_min_days = 1000
+scenarios = 48
+transition_bank_minutes = 60
+minimum_regime_donors = 20
+
+[portfolio]
+initial_cash = 1000.0
+max_contract = 12
+max_gross = 30
+max_loss = 15.0
+max_order = 4
+risk_aversion = 0.15
+cvar_alpha = 0.1
+objective = "cvar"
+minimum_edge = 0.01
+fixed_edge = 0.05
+capital_penalty = 0.0
+mpc_checkpoint_minutes = 60
+
+[execution]
+taker_rate = 0.07
+maker_rate = 0.0
+latency_seconds = 60
+slippage = 0.005
+impact = 0.0025
+quote_capacity = 4
+volume_fraction = 0.15
+passive_queue_fraction = 0.12
+passive_fill_chance = 0.5
+passive_minutes = 10
+
+[evaluation]
+bootstrap_draws = 1500
+block_days = 7
