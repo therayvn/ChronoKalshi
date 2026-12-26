@@ -50,8 +50,9 @@ class FutureEncoder(nn.Module):
 
 
 class FullGNN(TemporalModel):
-    def __init__(self, static, edges, levels, fields, mode, with_observations, summary_width=24):
-        super().__init__(2 * len(NODE), len(static), static, edges, levels, "static",
+    def __init__(self, static, edges, levels, fields, mode, with_observations, summary_width=24,
+                 observation_fields=2 * len(NODE)):
+        super().__init__(observation_fields, len(static), static, edges, levels, "static",
                          future_fields=WIDTH if mode != "none" else 0)
         self.with_observations = with_observations
         if not with_observations:
