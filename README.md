@@ -88,6 +88,7 @@ On Windows, install ecCodes with a working native library for the GRIB commands.
 | Layer | Contents |
 | --- | --- |
 | `data/raw` | Exact source responses, rules PDFs, indexed GRIB messages, local HRRR Zarr chunks, and request manifests with URLs, byte sizes and ingestion time |
+| `data/raw/muse/<delivery>` | Extracted Muse NWP exports. Keep the delivery's monthly CSVs, `README.txt`, `manifest.csv`, and `missing.csv` together. |
 | `data/normalized/observations` | Source, station and UTC-month partitions. Primary key is station, observation time and report identity within the source. |
 | `data/normalized/nwp` | Source, model and month partitions. Primary key is station, valid time, run identity and member within the product. |
 | `data/normalized/daily` | Official NWS CLI product records and NOAA GHCN-Daily records for KNYC. CLI rows preserve issue time and product identifier. |
@@ -97,6 +98,8 @@ On Windows, install ecCodes with a working native library for the GRIB commands.
 | Future model-ready layer | A downstream consumer can join timestamped histories, labels, and optional covariates from Parquet through a selected time window. |
 
 The raw cache and normalized outputs are independent of Kalshi coverage. The writer validates required keys, deduplicates within a partition, takes an interprocess lock and atomically replaces the Parquet file. Request manifests and partition checkpoints support restart. Run again to retry failed partitions and use `--refresh` when revising a recent window or replacing a cached source response. The event journal in `data/ingest.jsonl` records individual requests, normalization success, and exceptions.
+
+Run `python scripts/build_nwp_availability.py` to compare staged Muse coverage with normalized forecasts. Use `--muse` to point to another extracted delivery or its parent directory. [Local storage audit](docs/local_data_storage_audit.md)
 
 ### Observations and settlement targets
 

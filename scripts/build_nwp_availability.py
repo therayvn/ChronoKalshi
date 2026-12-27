@@ -446,10 +446,13 @@ def build_report(grids, study, counts):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lake", type=Path, default=ROOT / "data")
-    parser.add_argument("--muse", type=Path, help="Directory of extracted Muse CSV packages")
+    parser.add_argument("--muse", type=Path, help="Directory of extracted Muse CSV packages (default: LAKE/raw/muse)")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    muse = args.muse or args.lake / "raw/backfill_muse"
+    muse = args.muse or args.lake / "raw/muse"
+    legacy_muse = args.lake / "raw/backfill_muse"
+    if args.muse is None and not muse.exists() and legacy_muse.is_dir():
+        muse = legacy_muse
     if not muse.is_dir():
         parser.error(f"Muse CSV directory does not exist: {muse}")
     grids = targets()
