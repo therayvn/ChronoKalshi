@@ -27,7 +27,8 @@ LOG = logging.getLogger(__name__)
 KEY = ["day", "issue_at"]
 TEMP = "temperature_2m"
 CADENCES = (12, 6, 1)
-MODELS = ("Static GNN", "IFS Crazy 8", "IFS Full GNN", "HRRR Crazy 8", "HRRR Full GNN")
+RAW_HRRR = "Raw HRRR"
+MODELS = ("Static GNN", "IFS Crazy 8", "IFS Full GNN", "HRRR Crazy 8", "HRRR Full GNN", RAW_HRRR)
 
 
 class HRRRArchive:
@@ -217,6 +218,16 @@ def _align(frame, archive, columns):
     return frame[KEY].merge(archive[[*KEY, *columns]], on=KEY, how="left", validate="one_to_one")
 
 
+def raw_temperature_mass(policy, support, settings):
+    """Put the native KNYC settlement-day maximum in its integer settlement bin."""
+    eligible = np.flatnonzero(policy.hrrr_eligible)
+    high = policy.hrrr_anchor.to_numpy()[eligible]
+    bins = settlement_bins(high, settings["outcome_min"], settings["outcome_max"]) - support[0]
+    mass = np.zeros((len(policy), len(support)), dtype="float32")
+    mass[eligible, bins] = 1.
+    return mass
+
+
 def compare(lake, *, train_start="2026-01-01", validation_start="2026-07-01", test_start="2026-09-01",
             hrrr_lag_hours=3):
     """Return held-out scores, paired comparisons, and native-archive diagnostics."""
@@ -266,29 +277,32 @@ def compare(lake, *, train_start="2026-01-01", validation_start="2026-07-01", te
         ))
 
     scores.append(_scores(test, ifs, ready, "IFS and Static references", settings, keep_pmf=True))
-    if result:
-        probs = {}
-        for c, (xgb, gnn) in result.items():
-            probs[c] = {MODELS[3]: pool_pair(xgb[use], static, gnn_weight), MODELS[4]: gnn[use]}
-        available = {c: metadata[c].hrrr_eligible.to_numpy() for c in CADENCES}
-        panels = [("HRRR six-hour cycles", 6, ready & available[6]),
-                  ("HRRR additional hourly cycles", 1, ready & available[1] & available[6] & short)]
-        for name, cadence, mask in panels:
-            current = _scores(test, ifs | probs[cadence], mask, name, settings, keep_pmf=True)
-            scores.append(current)
-            gains.extend(_gains(current, [(MODELS[0], candidate) for candidate in MODELS[1:]], calendar, draws, name))
-            gains.extend(_gains(current, [(MODELS[1], MODELS[3]), (MODELS[2], MODELS[4])], calendar, draws, name))
+    probs = {c: {RAW_HRRR: raw_temperature_mass(policy, grid, settings)} for c, policy in metadata.items()}
+    for c, (xgb, gnn) in result.items():
+        probs[c].update({MODELS[3]: pool_pair(xgb[use], static, gnn_weight), MODELS[4]: gnn[use]})
+    available = {c: policy.hrrr_eligible.to_numpy() for c, policy in metadata.items()}
+    panels = [("HRRR six-hour cycles", 6, ready & available[6]),
+              ("HRRR additional hourly cycles", 1, ready & available[1] & available[6] & short)]
+    for name, cadence, mask in panels:
+        forecasts = ifs | probs[cadence]
+        current = _scores(test, forecasts, mask, name, settings, keep_pmf=True)
+        scores.append(current)
+        pairs = [(MODELS[0], candidate) for candidate in forecasts if candidate != MODELS[0]]
+        if result:
+            pairs += [(MODELS[1], MODELS[3]), (MODELS[2], MODELS[4]),
+                      (RAW_HRRR, MODELS[3]), (RAW_HRRR, MODELS[4])]
+        gains.extend(_gains(current, pairs, calendar, draws, name))
 
-        for slow, fast in [(12, 6), (6, 1), (12, 1)]:
-            changed = metadata[fast].hrrr_init.ne(metadata[slow].hrrr_init).to_numpy()
-            restrict = short if fast == 1 else np.ones(len(test), dtype=bool)
-            mask = available[slow] & available[fast] & changed & restrict
-            comparison = f"HRRR {slow}h to {fast}h"
-            for name in MODELS[3:]:
-                a, b = (f"{name} ({c}h)" for c in (slow, fast))
-                matched = mask & static.any(axis=1) if name == MODELS[3] else mask
-                current = _scores(test, {a: probs[slow][name], b: probs[fast][name]}, matched, comparison, settings)
-                gains.extend(_gains(current, [(a, b)], calendar, draws, comparison))
+    for slow, fast in [(12, 6), (6, 1), (12, 1)]:
+        changed = metadata[fast].hrrr_init.ne(metadata[slow].hrrr_init).to_numpy()
+        restrict = short if fast == 1 else np.ones(len(test), dtype=bool)
+        mask = available[slow] & available[fast] & changed & restrict
+        comparison = f"HRRR {slow}h to {fast}h"
+        for name in probs[fast]:
+            a, b = (f"{name} ({c}h)" for c in (slow, fast))
+            matched = mask & static.any(axis=1) if name == MODELS[3] else mask
+            current = _scores(test, {a: probs[slow][name], b: probs[fast][name]}, matched, comparison, settings)
+            gains.extend(_gains(current, [(a, b)], calendar, draws, comparison))
 
     scores = pd.concat(scores, ignore_index=True)
     return scores, pd.DataFrame(gains), pd.concat(diagnostics, ignore_index=True), fit_calendar, grid
