@@ -319,8 +319,8 @@ def training_ids(frame, ids, stride):
 
 def fit(name, inputs, geo, edges, train, validation, held, settings, output, config, *, resume=False,
         shared_features=None):
-    path = output / f"{name}.pt"
-    if resume and path.is_file():
+    path = output / f"{name}.pt" if output is not None else None
+    if resume and path is not None and path.is_file():
         return load(path, inputs)
     torch.manual_seed(settings["seed"])
     rng = np.random.default_rng(settings["seed"])
@@ -340,8 +340,8 @@ def fit(name, inputs, geo, edges, train, validation, held, settings, output, con
     fields = 0 if f is None else f.shape[-1]
     width = WIDTH
     if mode == "matched":
-        trajectory = output / "full_gnn.pt"
-        if not trajectory.is_file():
+        trajectory = output / "full_gnn.pt" if output is not None else None
+        if trajectory is None or not trajectory.is_file():
             raise ValueError("Train full_gnn before the capacity-matched summary control")
         base_params = torch.load(trajectory, weights_only=False, map_location="cpu")["training"]["parameters"]
         fixed = sum(p.numel() for p in FullGNN(static, edge, len(settings["quantiles"]), 0, "none", True).parameters())
@@ -386,12 +386,13 @@ def fit(name, inputs, geo, edges, train, validation, held, settings, output, con
     training = dict(model=name, train_days=inputs.frame.day.iloc[train_ids].nunique(), train_rows=len(train_ids),
                     validation_rows=len(val_ids), epoch=best_epoch, epochs_run=epoch, validation_crps=best_loss,
                     preprocessing_seconds=prep_seconds, train_seconds=perf_counter() - started,
-                    parameters=sum(p.numel() for p in model.parameters()), artifact=str(path))
+                    parameters=sum(p.numel() for p in model.parameters()), artifact=str(path) if path else None)
     saved = dict(state=best, architecture=architecture, stats=features.stats, hours=hours, center=center, scale=scale,
                  schema=asdict(inputs.provider.schema), source=inputs.provider.source if mode != "none" else None,
                  bias=inputs.provider.bias if mode != "none" else None,
                  settings=settings, training=training, node_fields=NODE, aux_fields=AUX)
-    atomic(path, lambda stage: torch.save(saved, stage))
+    if path is not None:
+        atomic(path, lambda stage: torch.save(saved, stage))
     model.load_state_dict(best)
     return model.eval(), features, saved
 

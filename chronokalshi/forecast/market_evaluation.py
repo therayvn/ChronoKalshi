@@ -126,6 +126,14 @@ def _score_batch(rows, mappings):
         winning_probability=win_p, contract_brier=list(individual), p=list(probabilities)), index=rows.index)
 
 
+def score_distributions(rows, mappings):
+    """Score aligned support and mass arrays against the listed market strikes."""
+    if rows.empty:
+        return pd.DataFrame(index=rows.index)
+    counts = rows.event_ticker.map({name: len(values[0]) for name, values in mappings.items()})
+    return pd.concat([_score_batch(group, mappings) for _, group in rows.groupby(counts)])
+
+
 def align_and_score(entry, market, mappings):
     if entry.frame.empty:
         return pd.DataFrame(), 0
@@ -141,9 +149,7 @@ def align_and_score(entry, market, mappings):
                             right_on="available_at").dropna(subset=["model_issue_at"])
     if matched.empty:
         return matched, dropped
-    # Partition by number of contracts so vectorized scoring also handles markets with different strike counts.
-    count = matched.event_ticker.map({name: len(values[0]) for name, values in mappings.items()})
-    scores = pd.concat([_score_batch(group, mappings) for _, group in matched.groupby(count)])
+    scores = score_distributions(matched, mappings)
     model_age = (matched.issue_at - matched.model_issue_at).dt.total_seconds() / 60
     assert model_age.ge(0).all()
     return (matched[["market_id", "day", "issue_at", "model_issue_at", "available_at", "lookahead"]]
