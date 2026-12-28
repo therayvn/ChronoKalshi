@@ -1,0 +1,35 @@
+﻿[experiment]
+# Validation and test follow the frozen IFS benchmark. The end date is exclusive.
+start = "2020-05-18"
+validation_start = "2025-06-01"
+test_start = "2025-12-01"
+end = "2026-12-17"
+minimum_training_days = 180
+minimum_validation_days = 30
+minimum_test_days = 30
+observation_delay_minutes = 60
+seed = 19
+threads = 4
+tree_estimators = 240
+neural_epochs = 8
+feature_batch_size = 96
+attribution_issues = 256
+brier_thresholds_f = [40, 50, 60, 70, 80, 90]
+
+[ifs]
+lag_hours = 8
+max_age_hours = 36
+allow_hindcasts = true
+
+[hrrr]
+lag_hours = 3
+max_age_hours = 12
+
+[nbm]
+max_age_hours = 25
+
+[full_gnn]
+training_stride = 4
+epochs = 6
+patience = 2
+batch_size = 96

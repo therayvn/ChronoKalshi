@@ -22,6 +22,8 @@ The [IFS HRES single-run evaluation](11_ifs_single_run_evaluation.ipynb) is the 
 
 The [NBM data guide](docs/nbm.md) covers historical and operational NOAA National Blend of Models ingestion and point-in-time training inputs. The [historical coverage notebook](25_nbm_historical_coverage.ipynb) tracks archive coverage, storage, and transfer costs.
 
+The [deterministic NWP comparison](26_deterministic_nwp_model_comparison.ipynb) compares XGBoost Residual, Full GNN, and Crazy 8 using IFS HRES, HRRR, NBM NBH, or all three. All scores use the same forecast issues shared with frozen Crazy 8 during the IFS benchmark test period of December 1, 2025 through December 16, 2026. Run `python -m chronokalshi.forecast.deterministic_run --phase inventory` to inspect the local archive. Use `--phase all` to fit and evaluate the models or `--phase report` to rescore saved matched predictions.
+
 Run `python -m chronokalshi ifs-single-runs` to estimate quota for the 00 and 12 UTC IFS HRES temperature runs. Add `--apply --max-phase 2` to backfill the first 24 forecast hours for KNYC, then use remaining quota for the other stations. [Ingestion guide](docs/ifs_single_runs.md) · [Monitoring notebook](10_ifs_single_run_ingestion.ipynb)
 
 1. [Model training](03_model_training.ipynb)

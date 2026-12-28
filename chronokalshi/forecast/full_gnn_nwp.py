@@ -30,6 +30,8 @@ FIELDS = {
     "geopotential_height_850hPa": "m", "surface_temperature": "°C", "skin_temperature": "°C",
 }
 HOUR = pd.Timedelta(hours=1)
+NATIVE_EXTRA_FIELDS = {"longwave_radiation": "W/m²", "soil_moisture_availability": "%",
+                       "snowfall_run_accumulation": "m"}
 GRID_VERSION = "hourly-v1"
 IFS_TIMING_BIAS = "Archived IFS HRES release times are estimated where contemporaneous timestamps are unavailable."
 IFS_HINDCAST_BIAS = "Retrospective IFS HRES runs use simulated release times and may differ from operational forecasts."
@@ -45,12 +47,13 @@ class Schema:
         for axis in (self.stations, self.models, self.fields):
             if not axis or len(set(axis)) != len(axis):
                 raise ValueError("NWP axes must be nonempty and unique")
-        if set(self.fields).difference(FIELDS):
+        if set(self.fields).difference(FIELDS, NATIVE_EXTRA_FIELDS):
             raise ValueError("Unknown NWP variables")
 
     @property
     def units(self):
-        return tuple(FIELDS[name] for name in self.fields)
+        units = FIELDS | NATIVE_EXTRA_FIELDS
+        return tuple(units[name] for name in self.fields)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,51 @@
+# Frozen benchmark definition. Paths are relative to the repository root.
+[model]
+name = "Crazy 8 Prime"
+archived_score_label = "Existing Crazy 8"
+target_station = "KNYC"
+target = "max"
+benchmark_configuration = "data/forecast/ifs_hres_single_run_max/configuration.json"
+
+[xgboost]
+checkpoint = "data/forecast/ifs_hres_single_run_max/models/xgboost_residual_ifs.joblib"
+forecasts = "data/forecast/ifs_hres_single_run_max/predictions/xgboost_residual_ifs_residual_calibrated.parquet"
+nwp_source = "ECMWF IFS HRES"
+residual_base = "raw_ifs_archived_hours"
+objective = "reg:squarederror"
+n_estimators = 240
+max_depth = 5
+learning_rate = 0.06
+calibration = "saved_validation_residuals"
+
+[static_gnn]
+checkpoint = "data/forecast/extended_probabilistic_max/models/stgnn_static.pt"
+forecasts = "data/forecast/ifs_hres_single_run_max/predictions/stgnn_static.parquet"
+graph = "static"
+history_hours = 24
+station_count = 9
+future_fields = 0
+train_first_day = "2022-01-01"
+train_last_day = "2024-12-30"
+
+[blend]
+method = "cubic_smoothstep"
+timezone = "America/New_York"
+start_hour = 8
+end_hour = 16
+early_gnn_weight = 0.25
+late_gnn_weight = 0.75
+missing_component = "use_available_component"
+
+[timing]
+issuance_minutes = 60
+observation_delay_minutes = 60
+ifs_initialization_hours_utc = [0, 12]
+estimated_ifs_release_lag_hours = 8
+max_ifs_run_age_hours = 36
+allow_hindcasts_in_backtest = true
+
+[distribution]
+outcome_min_f = -50
+outcome_max_f = 130
+samples = 101
+quantiles = [0.01, 0.025, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.975, 0.99]
