@@ -122,7 +122,9 @@ def compare(trajectories, models):
                 if not len(common):
                     continue
                 weather, comparison = nbm.loc[common], latest.loc[common]
-                delta = weather.value - comparison.value
+                nbm_values = weather.value.to_numpy(dtype="float64", na_value=np.nan)
+                comparison_values = comparison.value.to_numpy(dtype="float64", na_value=np.nan)
+                delta = nbm_values - comparison_values
                 nbm_peak, nbm_time, nbm_ramp = nbm_stats[product]
                 spread_keys = pd.MultiIndex.from_arrays([[day] * len(common), [issue] * len(common),
                                                          [station] * len(common), [product] * len(common), common])
@@ -130,18 +132,18 @@ def compare(trajectories, models):
                 metadata = dict(day=day, issue_at=issue, station=station, product=product, comparison_model=model,
                                 comparison_init_at=init)
                 features.append(dict(metadata, comparison_available_at=latest.available_at.max(),
-                                     overlap_points=len(common), mean_temperature_difference_f=delta.mean(),
+                                     overlap_points=len(common), mean_temperature_difference_f=pd.Series(delta).mean(),
                                      max_temperature_difference_f=nbm_peak - peak,
                                      peak_timing_difference_hours=(nbm_time - time) / HOUR,
                                      warming_difference_f_per_hour=nbm_ramp - ramp,
                                      mean_uncertainty_difference_f=pd.Series(spread_difference, dtype="float64").mean()))
-                details.append(pd.DataFrame(dict(metadata, valid_at=common, value_nbm=weather.value.to_numpy(),
-                                                 value_comparison=comparison.value.to_numpy(),
+                details.append(pd.DataFrame(dict(metadata, valid_at=pd.DatetimeIndex(common).as_unit("ns"), value_nbm=nbm_values,
+                                                 value_comparison=comparison_values,
                                                  available_at_nbm=weather.available_at.array,
                                                  available_at_comparison=comparison.available_at.array,
                                                  availability_basis_comparison=comparison.availability_basis.array,
                                                  temperature_std_f=comparison.temperature_std_f.to_numpy(),
-                                                 difference_f=delta.to_numpy())))
+                                                 difference_f=delta)))
     if not details:
         return pd.DataFrame(features), pd.DataFrame()
     long = pd.concat(details, ignore_index=True)

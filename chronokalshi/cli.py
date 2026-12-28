@@ -40,15 +40,16 @@ def parser():
     obs.add_argument("source", choices=["minute", "noaa-minute", "metar", "cli", "ghcn", "ghcnh"])
     obs.add_argument("--missing-months", action="store_true", help="Request only months without a normalized ASOS partition")
     nwp = archive("nwp", "Download archived weather forecasts at station locations")
-    nwp.add_argument("source", choices=["stitched", "single", "hrrr-native", "hrrr-zarr", "hrrr-grib", "gefs"])
+    nwp.add_argument("source", choices=["stitched", "single", "hrrr-native", "hrrr-zarr", "hrrr-grib", "gefs", "nbh"])
     nwp.add_argument("--models", nargs="+")
     nwp.add_argument("--stride", type=int)
     nwp.add_argument("--fields", nargs="+")
     nwp.add_argument("--cycles", nargs="+", type=int)
     nwp.add_argument("--leads", nargs="+", type=int)
     nwp.add_argument("--members", nargs="+")
-    nwp.add_argument("--workers", type=int, help="Concurrent native HRRR archive runs")
-    nwp.add_argument("--coverage", action="store_true", help="Count native HRRR coverage without downloading")
+    nwp.add_argument("--workers", type=int, help="Concurrent native archive runs")
+    nwp.add_argument("--max-bytes", type=int, help="Maximum NBH payload bytes reserved in this invocation")
+    nwp.add_argument("--coverage", action="store_true", help="Count native HRRR or NBH coverage without downloading")
 
     ifs = commands.add_parser("ifs-single-runs", help="Plan or ingest prioritized IFS HRES single runs")
     ifs.add_argument("--apply", action="store_true", help="Send requests after displaying the quota estimate")
@@ -133,6 +134,28 @@ def main(argv=None):
             failures = ingest_open_meteo(lake, config, stations, **period, only=args.models,
                                          single=args.source == "single", cycles=args.cycles,
                                          stride=args.stride, fields=args.fields)
+        elif args.source == "nbh":
+            from .nbm.__main__ import main as collect_nbh
+            from .nbm.archive import coverage
+
+            if args.coverage:
+                print(coverage(lake.root, products=("NBH",)).to_string(index=False))
+                return 0
+            if args.models or args.fields or args.leads or args.members or args.stride:
+                raise ValueError("NBH keeps all native hourly projections and station card fields")
+            options = ["--lake", str(lake.root), "--config", str(args.config), "backfill",
+                       "--products", "NBH", "--apply", "--workers", str(args.workers or 12),
+                       "--max-bytes", str(2_000_000_000_000 if args.max_bytes is None else args.max_bytes)]
+            for flag in ("start", "end"):
+                if value := getattr(args, flag):
+                    options.extend([f"--{flag}", value])
+            if args.stations:
+                options.extend(["--stations", *stations])
+            if args.cycles:
+                options.extend(["--cycles", *map(str, args.cycles)])
+            if args.refresh:
+                options.append("--refresh")
+            return collect_nbh(options)
         elif args.source == "hrrr-native":
             from .hrrr_native import backfill
 

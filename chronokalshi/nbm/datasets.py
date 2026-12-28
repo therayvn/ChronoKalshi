@@ -10,7 +10,7 @@ from filelock import FileLock
 from ..features import read_observations, weather_day
 from ..forecast import data as forecast_data
 from ..forecast.extended_metrics import clock_slot
-from ..store import atomic
+from .storage import Storage, write_frame
 from . import archive
 from .distributions import SUPPORT, apply_observed_high, integer_crps, integer_mass, market_buckets
 from .features import DAY, HOUR, KEY, MAX, regional_uncertainty, selected_features, spatial_features
@@ -322,10 +322,11 @@ def deterministic_scores(station_features, issue_features, schedule):
     return frame
 
 
-def prepare(root, start, end, calendar, *, minutes=60, max_age_hours=48):
+def prepare(root, start, end, calendar, *, minutes=60, max_age_hours=48, storage=None):
     from .cross_models import compare, read_models
 
     root = Path(root)
+    storage = storage or Storage(root)
     labels = forecast_data.cli_labels(root, "max")
     output = root / "nbm/prepared"
     stations = pd.read_parquet(root / "metadata/stations.parquet")
@@ -362,13 +363,11 @@ def prepare(root, start, end, calendar, *, minutes=60, max_age_hours=48):
         all_counts.append(tables["samples"])
         output.mkdir(parents=True, exist_ok=True)
         with FileLock(str(output / f"{first}_{last}.lock")):
-            for name, frame in tables.items():
-                filename = output / name / f"{first}_{last}.parquet"
-                atomic(filename, lambda temp: frame.to_parquet(temp, index=False, compression="zstd"))
+            storage.commit({output / name / f"{first}_{last}.parquet": lambda temp, frame=frame: write_frame(temp, frame)
+                            for name, frame in tables.items()})
         period = stop
     counts = sample_counts(pd.concat(all_counts, ignore_index=True))
-    atomic(output / f"sample_counts_{start:%Y%m%d}_{end:%Y%m%d}.parquet",
-           lambda temp: counts.to_parquet(temp, index=False, compression="zstd"))
+    storage.parquet(output / f"sample_counts_{start:%Y%m%d}_{end:%Y%m%d}.parquet", counts)
     return counts
 
 

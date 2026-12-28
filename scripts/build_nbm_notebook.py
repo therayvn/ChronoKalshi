@@ -38,9 +38,9 @@ notebook = nb.v4.new_notebook(cells=[
         import plotly.io as pio
         from IPython.display import display
 
-        from chronokalshi.features import read_files
         from chronokalshi.nbm.archive import coverage
         from chronokalshi.nbm.datasets import read_prepared, sample_counts
+        from chronokalshi.nbm.report import audit
 
         root = Path(os.environ.get("NBM_LAKE", "data"))
         first = os.environ.get("NBM_AUDIT_START", "2020-05-08")
@@ -86,19 +86,16 @@ notebook = nb.v4.new_notebook(cells=[
         lookup = schedule[["day", "issue_at", "clock_slot"]] if not schedule.empty else pd.DataFrame()
         test = scores.loc[scores.split.eq("test")] if not scores.empty else scores
         display(coverage(root))
+        archive_audit = audit(root, first, last)
     """),
     heading("## Historical availability by product, station, variable, and version"),
     cell("""
-        fields = ["product", "model_version", "station", "variable", "init_at"]
-        lower, upper = first.replace("-", ""), last.replace("-", "")
-        paths = sorted(p for p in root.glob("normalized/nbm/product=*/month=*/*.parquet")
-                       if lower <= p.name[:8] < upper)
-        normalized = read_files(paths, fields)
-        if not normalized.empty:
-            normalized["month"] = normalized.init_at.dt.strftime("%Y-%m")
-            normalized = normalized.loc[normalized.init_at.dt.strftime("%Y-%m-%d").between(first, last, inclusive="left")]
-            for field in ["model_version", "station", "variable"]:
-                counts = normalized.groupby(["month", "product", field]).init_at.nunique().rename("runs").reset_index()
+        if not archive_audit["runs"].empty:
+            for name, field in [("runs", "model_version"), ("stations", "station"), ("features", "variable")]:
+                normalized = archive_audit[name].copy()
+                normalized["month"] = normalized.day.dt.strftime("%Y-%m")
+                counts = (normalized.groupby(["day", "month", "product", field], as_index=False).runs.max()
+                          .groupby(["month", "product", field], as_index=False).runs.sum())
                 counts["series"] = counts["product"] + " / " + counts[field]
                 heatmap = counts.pivot(index="series", columns="month", values="runs")
                 show(px.imshow(heatmap, aspect="auto", labels={"color": "Native runs"}, title=f"Product / {field}"))
@@ -107,7 +104,7 @@ notebook = nb.v4.new_notebook(cells=[
     """),
     heading("## Initialization frequency and missing runs"),
     cell("""
-        manifest = read_files(root.glob("nbm/manifest/product=*/month=*/*.parquet"))
+        manifest = archive_audit["manifest"].copy()
         if not manifest.empty:
             manifest["day"] = manifest.init_at.dt.strftime("%Y-%m-%d")
             manifest = manifest.loc[manifest.day.between(first, last, inclusive="left")]

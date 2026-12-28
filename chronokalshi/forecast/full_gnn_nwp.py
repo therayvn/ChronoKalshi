@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 
 from ..store import atomic
 from ..ifs_archive import MODEL as IFS_MODEL, archive_paths
+from ..nbm.nwp import MODEL as NBH_MODEL, SOURCE as NBH_SOURCE
 from .data import EASTERN
 from .gnn_explainability import signature
 
@@ -198,7 +199,7 @@ class SingleRuns:
         self._months = {}
 
     def fingerprint(self, first, last):
-        paths = [p for model in self.schema.models for p in partitions(self.lake, self.source, model, first, last)]
+        paths = [p for model in self.schema.models for p in self._paths(model, first, last)]
         if IFS_MODEL in self.schema.models:
             archive = archive_paths(self.lake, first, last)
             if archive:
@@ -208,8 +209,11 @@ class SingleRuns:
                 paths.extend(archive)
         return signature(paths)
 
+    def _paths(self, model, first, last):
+        return partitions(self.lake, NBH_SOURCE if model == NBH_MODEL else self.source, model, first, last)
+
     def _read_month(self, model, first, last):
-        paths = partitions(self.lake, self.source, model, first, last)
+        paths = self._paths(model, first, last)
         rows = read_rows(paths, self.schema)
         if model != IFS_MODEL:
             return rows

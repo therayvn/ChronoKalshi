@@ -195,6 +195,8 @@ class NBMTest(unittest.TestCase):
             valid_at=[issue, issue + pd.Timedelta(hours=1), issue],
             available_at=[issue, issue, issue + pd.Timedelta(minutes=30)], value=[55., 6., 100.],
             temperature_std_f=[np.nan] * 3, availability_basis=["reported"] * 3))
+        models["valid_at"] = models.valid_at.astype("datetime64[us, UTC]")
+        models["value"] = models.value.astype("Float64")
         _, detail = compare(nbm, models)
         self.assertEqual(detail.value_comparison.tolist(), [55, 6])
         self.assertEqual(detail.difference_f.tolist(), [2, -1])

@@ -10,6 +10,7 @@ import torch
 
 from ..features import CONTEXT_COLUMNS, OBS_COLUMNS, exact_observations, read_observations, station_reports
 from ..ifs_archive import archive_paths
+from ..nbm.nwp import read_temperatures
 from .boosted_gnn import SMOOTH, STATIC, XGB, Encoder, benchmark_mass
 from .boosted_gnn_run import DEFAULT_BENCHMARK, archive_mass
 from .clock_blend import CRAZY8
@@ -26,6 +27,7 @@ HISTORY = [historical_name(model) for model in MODELS]
 IFS_PIT = "ECMWF IFS HRES · Single run at issuance"
 HRRR_PIT = "NOAA HRRR · Single run at issuance"
 GFS_PIT = "NOAA GFS · Single run at issuance"
+NBH_PIT = "NOAA NBM NBH · Single run at issuance"
 PIT_CONTROLS = {"ifs": IFS_PIT, "hrrr": HRRR_PIT, "gfs": GFS_PIT}
 LEVELS = (.5, .8, .9, .95)
 
@@ -187,6 +189,23 @@ def archived_runs(lake, rows):
                  if f"month={first - age * HOUR:%Y-%m}" <= p.parent.name <= f"month={last:%Y-%m}"]
         if parts:
             yield PIT_CONTROLS[model], pd.concat(parts, ignore_index=True), lag, age
+    nbh = read_temperatures(lake, first - 25 * HOUR, last)
+    if not nbh.empty:
+        yield NBH_PIT, nbh, None, 25
+
+
+def released_initializations(archive, issues, max_age):
+    releases = archive.groupby("init_at").available_at.max()
+    inits = pd.DatetimeIndex(releases.index)
+    issues = pd.DatetimeIndex(issues)
+    starts = inits.searchsorted(issues - max_age * HOUR, side="right")
+    stops = inits.searchsorted(issues, side="right")
+    selected = []
+    for lo, hi, issue in zip(starts, stops, issues):
+        candidates = releases.iloc[lo:hi]
+        eligible = candidates.index[candidates.le(issue)]
+        selected.append(eligible[-1] if len(eligible) else pd.NaT)
+    return selected
 
 
 def single_run_highs(lake, rows):
@@ -198,6 +217,8 @@ def single_run_highs(lake, rows):
         runs = {init: run.set_index("valid_at").temp_f for init, run in archive.groupby("init_at")}
         if name == IFS_PIT:
             selected = rows.initialization_time_utc.where(rows.operational).to_list()
+        elif lag is None:
+            selected = released_initializations(archive, rows.issue_at, max_age)
         else:
             inits = pd.DatetimeIndex(list(runs))
             selected = inits.searchsorted(pd.DatetimeIndex(rows.issue_at) - lag * HOUR, side="right") - 1

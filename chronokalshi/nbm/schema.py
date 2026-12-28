@@ -10,12 +10,14 @@ TEXT = ("NBP", "NBH", "NBS", "NBE", "NBX")
 COG_PRODUCTS = ("cog_qmd", "cog_core")
 PRODUCTS = (*TEXT, "qmd", "core", *COG_PRODUCTS)
 FIRST_DAY = "2020-05-18"
+COG_FIRST_DAY = "2020-05-08"
 RELEASES = (
     ("2020-02-19T12:00Z", "3.2"), ("2020-09-29T12:00Z", "4.0"),
     ("2023-01-17T12:00Z", "4.1"), ("2024-05-15T12:00Z", "4.2"),
     ("2025-05-27T12:00Z", "4.3"), ("2026-05-05T12:00Z", "5.0"),
     ("2026-07-28T12:00Z", "5.0.14"), ("2026-08-21T19:00Z", "5.0.15"), ("2026-11-03T12:00Z", "5.1"),
 )
+RELEASE_TIMES = tuple((pd.Timestamp(stamp), release) for stamp, release in reversed(RELEASES))
 ASSUMED_HOURS = dict.fromkeys(TEXT, 2) | {"core": 3, "qmd": 12, "cog_core": 3, "cog_qmd": 12}
 KEY = ["source", "source_object", "station", "grid_rank", "lead_minutes", "message_offset", "native_field",
        "statistic", "quantile", "threshold", "comparison", "window_start", "window_end"]
@@ -32,8 +34,16 @@ def as_utc(value):
     return pd.Timestamp(value).tz_localize("UTC") if pd.Timestamp(value).tzinfo is None else pd.Timestamp(value).tz_convert("UTC")
 
 
+def field_selected(selection, variable, statistic, quantile=None):
+    if not selection:
+        return True
+    return (("variables" not in selection or variable in selection["variables"])
+            and ("statistics" not in selection or statistic in selection["statistics"])
+            and (statistic != "quantile" or "quantiles" not in selection or quantile in selection["quantiles"]))
+
+
 def version(init, embedded=None):
-    scheduled = next((v for date, v in reversed(RELEASES) if init >= pd.Timestamp(date)), "unknown")
+    scheduled = next((v for date, v in RELEASE_TIMES if init >= date), "unknown")
     if embedded and not (scheduled.startswith("5.0.") and embedded == "5.0"):
         return embedded, "bulletin_header"
     return scheduled, "operational_change_calendar"

@@ -1,0 +1,46 @@
+[storage]
+limit_bytes = 50000000000
+reserve_bytes = 5000000000
+
+# Profiles select native products and fields in priority order. Leave the lead
+# limit unset to retain every published forecast horizon.
+[profiles.essential]
+products = ["core"]
+variables = [
+    "temperature_2m", "maximum_temperature_2m", "minimum_temperature_2m",
+    "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "wind_direction_10m",
+    "wind_gusts_10m", "cloud_cover", "shortwave_radiation", "precipitation", "surface_pressure",
+]
+statistics = ["deterministic", "probability"]
+
+[profiles.surface]
+products = ["core"]
+variables = [
+    "temperature_2m", "maximum_temperature_2m", "minimum_temperature_2m",
+    "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "wind_direction_10m",
+    "wind_gusts_10m", "cloud_cover", "shortwave_radiation", "precipitation", "surface_pressure",
+    "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "visibility", "ceiling_height",
+    "snow_cover", "snow_depth", "apparent_temperature_2m",
+]
+statistics = ["deterministic", "probability", "stddev"]
+
+[profiles.temperature_distributions]
+products = ["qmd"]
+variables = ["temperature_2m", "maximum_temperature_2m", "minimum_temperature_2m"]
+statistics = ["mean", "stddev", "probability", "quantile"]
+
+[profiles.cog_temperature]
+products = ["cog_core"]
+variables = ["temperature_2m", "maximum_temperature_2m", "minimum_temperature_2m", "dew_point_2m"]
+statistics = ["deterministic"]
+
+[profiles.short_range]
+products = ["NBH", "NBS"]
+
+[profiles.extended]
+products = ["NBE", "NBX", "NBP"]
+
+[pilot]
+days = ["2020-05-18", "2020-11-15", "2023-02-15", "2024-07-15", "2025-09-15", "2026-06-15", "2026-12-12"]
+cycles = [0, 1, 12]
+leads = [1, 6, 18, 30, 48, 95, 120, 192, 240]

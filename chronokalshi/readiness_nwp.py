@@ -11,7 +11,8 @@ from .store import utc
 
 IDENTITY = {"station", "init_at", "valid_at", "lead_minutes", "run_key", "member", "model", "source",
             "product", "provider_model", "model_latitude", "model_longitude", "ingested_at", "units_json",
-            "output_interval_minutes", "grib_steps_json", "zarr_arrays_json"}
+            "output_interval_minutes", "grib_steps_json", "zarr_arrays_json",
+            "available_at", "availability_basis", "source_object", "source_etag", "model_version"}
 
 
 def forecast_audit(root, stations, daily, *, tolerance_min=10):

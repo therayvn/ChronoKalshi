@@ -170,7 +170,7 @@ def trajectory_features(current, previous, prefix, issue, observed):
     if ({"wind_speed", "wind_direction_deg"} <= summary.keys()
             and summary["wind_speed_valid_at"] == summary["wind_direction_deg_valid_at"]):
         theta = np.deg2rad(summary["wind_direction_deg"])
-        speed = summary["wind_speed"] * (.514444 if summary["wind_speed_unit"] == "kn" else 1)
+        speed = summary["wind_speed"] * {"kn": .514444, "km/h": 1 / 3.6}.get(summary["wind_speed_unit"], 1)
         summary.update(wind_u_ms=-speed * np.sin(theta), wind_v_ms=-speed * np.cos(theta))
     return summary
 

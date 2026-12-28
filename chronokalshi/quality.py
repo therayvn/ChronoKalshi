@@ -141,6 +141,7 @@ def audit(lake, *, full=False):
                     "valid_at", "init_at", "ingested_at", "run_key", "member", "station", "model",
                     "provider_model", "source", "product", "model_latitude", "model_longitude", "units_json",
                     "zarr_arrays_json", "grib_steps_json", "lead_minutes", "output_interval_minutes",
+                    "available_at", "availability_basis", "source_object", "source_etag", "model_version",
                 }
                 for column in set(pq_file.schema_arrow.names) - exclude:
                     _, _, good = parquet_stats(pq_file, column)
