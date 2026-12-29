@@ -5,7 +5,9 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from chronokalshi.forecast.data import running_extremes, schedule, split_days
+from chronokalshi.forecast.data import (
+    add_labels, cli_calendar_checks, match_climate_samples, running_extremes, schedule, split_days,
+)
 from chronokalshi.forecast.distributions import Distribution, constrain, quantile_samples
 from chronokalshi.forecast.evaluate import _payload, _reference_skill
 from chronokalshi.forecast.models import Prediction, raw_predictions
@@ -25,6 +27,35 @@ class ForecastContracts(unittest.TestCase):
         self.assertEqual(summer.iloc[-1].clock_et, "01:00")
         self.assertEqual(summer.iloc[-1].local_day_offset, 1)
         self.assertEqual(summer.end_at.iat[0] - summer.start_at.iat[0], pd.Timedelta(days=1))
+
+    def test_cli_spring_roll_keeps_both_targets_at_the_shared_issue(self):
+        frame = schedule("2026-03-07", "2026-03-10", 60).assign(previous_cli=np.nan)
+        labels = pd.DataFrame({
+            "day": ["2026-03-07", "2026-03-08", "2026-03-09"],
+            "actual": [52., 69., 72.],
+            "label_at": pd.to_datetime(["2026-03-08 06:23Z", "2026-03-09 06:52Z", "2026-03-10 06:52Z"]),
+        })
+        frame = add_labels(frame, labels)
+        frame["split"] = split_days(frame, {"validation_start": "2026-03-08", "test_start": "2026-03-09"},
+                                   "2026-03-07")
+        roll = frame.loc[frame.issue_at.eq(pd.Timestamp("2026-03-08 05:00Z"))]
+        self.assertEqual(roll[["day", "actual", "minutes_left"]].values.tolist(),
+                         [["2026-03-07", 52., 0], ["2026-03-08", 69., 1440]])
+        self.assertTrue(roll.previous_cli.isna().all())
+        spring = frame.loc[frame.day.eq("2026-03-08")]
+        self.assertFalse((spring.local_day_offset.eq(0) & spring.clock_et.eq("02:00")).any())
+        self.assertEqual(spring.loc[spring.checkpoint.eq("endpoint"), "clock_et"].item(), "01:00")
+        self.assertEqual(set(frame.loc[frame.day.eq("2026-03-07"), "split"]), {"excluded"})
+        self.assertFalse(any(check.any() for check in cli_calendar_checks(frame).values()))
+        wrong = frame.copy()
+        wrong.loc[roll.index[0], "label_at"] = pd.Timestamp("2026-03-08 04:30Z")
+        self.assertEqual(cli_calendar_checks(wrong)["cli_label_before_close"].sum(), 1)
+
+    def test_retrospective_sample_cannot_cross_summer_cli_roll(self):
+        samples = pd.Series([99., 72., 80.], index=pd.to_datetime(
+            ["2026-07-04 04:59Z", "2026-07-04 05:08Z", "2026-07-05 04:58Z"]))
+        valid = pd.to_datetime(["2026-07-04 04:55Z", "2026-07-04 05:00Z", "2026-07-05 05:00Z"])
+        np.testing.assert_allclose(match_climate_samples(samples, valid), [99., 72., np.nan])
 
     def test_running_extreme_respects_receipt_and_target_window(self):
         frame = schedule("2024-07-01", "2024-07-02", 60)

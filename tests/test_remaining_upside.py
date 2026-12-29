@@ -9,7 +9,7 @@ from chronokalshi.forecast.remaining_upside import (
     Forecast, calibrate, fit_calibration, reconstruct, settlement_bucket_probabilities, targets,
 )
 from chronokalshi.forecast.remaining_upside_evaluation import paired_rows
-from chronokalshi.forecast.remaining_upside_features import station_high
+from chronokalshi.forecast.remaining_upside_features import historical_warming, station_high
 from chronokalshi.forecast.remaining_upside_run import partitions
 from chronokalshi.forecast.remaining_upside_trees import fit_point_spread
 
@@ -60,6 +60,16 @@ class RemainingUpsideTests(unittest.TestCase):
         np.testing.assert_allclose(high, [50., 50., 62.])
         np.testing.assert_allclose(age, [.5, 1.5, 1.5])
 
+
+    def test_historical_warming_groups_by_time_to_cli_close(self):
+        days = pd.date_range("2026-10-22", periods=11, tz="UTC")
+        rows = pd.DataFrame({"day": days.strftime("%Y-%m-%d"), "issue_at": days + pd.Timedelta(hours=6),
+                             "label_at": days + pd.Timedelta(hours=29, minutes=30), "hour": [2.] * 10 + [1.],
+                             "minutes_left": 1380, "observed_extreme": 68., "actual": 70.,
+                             "season": "SON", "regime": "other"})
+        np.testing.assert_allclose(historical_warming(rows).iloc[-1], [2., 2., 0.])
+        rows.loc[10, "minutes_left"] = 1440
+        self.assertTrue(historical_warming(rows).iloc[-1].isna().all())
 
     def test_validation_partitions_exclude_results_published_after_calibration_starts(self):
         dates = pd.date_range("2025-01-01", periods=7, tz="UTC")

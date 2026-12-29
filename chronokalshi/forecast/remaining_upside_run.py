@@ -74,9 +74,12 @@ def source_runs(lake, benchmark, frame, definitions, settings, sources):
                               tuple(settings["station_ids"]), definitions[key]) for key in sources}
     for key, run in runs.items():
         expected = frame.loc[frame[f"{key}_available"]]
-        for previous in (False, True) if len(sources) == 3 else (False,):
-            prefix = f"{key}_previous" if previous else key
-            init, release, _ = run.clocks(run.select(expected.issue_at, previous=previous))
+        current, previous = run.select_target_runs(expected)
+        choices = {key: current}
+        if len(sources) == 3:
+            choices[f"{key}_previous"] = previous
+        for prefix, selected in choices.items():
+            init, release, _ = run.clocks(selected)
             if not (np.array_equal(init, pd.DatetimeIndex(expected[f"{prefix}_init"]).as_unit("ns").asi8)
                     and np.array_equal(release, pd.DatetimeIndex(expected[f"{prefix}_release"]).as_unit("ns").asi8)):
                 raise ValueError(f"{key} selected runs changed since preparation. Refresh the deterministic snapshot.")

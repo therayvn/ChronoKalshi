@@ -44,9 +44,10 @@ def replay(directory, lake, settings, *, recover=False, metadata_only=False):
         train = frame.loc[frame.split.eq("train")].reset_index(drop=True)
         native = nwp.select(train, nwp.initialized_rows(lake), settings["station_ids"], settings, target)
         eligible_nwp = train.index.isin(native["stitched"]["deterministic"])
-        cache_name = "obs5_{}_{}_{}_{}".format(*(settings[key] for key in (
-            "issue_minutes", "context_minutes", "context_steps", "trajectory_minutes")))
-        files = (lake / "forecast/cache" / cache_name).glob("*.parquet")
+        cache_name = data.observation_cache_version(settings)
+        cache = lake / "forecast/cache"
+        files = [*(cache / cache_name).glob("*.parquet"),
+                 *(cache / data.observation_cache_version(settings, version=5)).glob("*.parquet")]
         temperatures = read_files((path for path in files if path.stem[:10] < settings["validation_start"]),
                                   ["day", "issue_at", "KNYC__temp_f"]).drop_duplicates(["day", "issue_at"])
         eligible_obs = train.merge(temperatures, on=["day", "issue_at"], how="left").KNYC__temp_f.notna().to_numpy()

@@ -62,13 +62,13 @@ def disagreements(path, prior, schema):
     return out
 
 
-def antecedent(runs, batch, valid, stations, fields):
-    previous = np.full((len(batch), len(stations), valid.shape[1], len(SOURCES), len(fields)),
+def antecedent(runs, selections, valid, stations, fields):
+    previous = np.full((len(valid), len(stations), valid.shape[1], len(SOURCES), len(fields)),
                        np.nan, dtype="float32")
     for model, source in enumerate(SOURCES):
         run = runs[source]
         positions = [fields.index(field) for field in run.fields]
-        values = run.values(run.select(batch.issue_at, previous=True), valid).transpose(0, 2, 1, 3)
+        values = run.values(selections[source][1], valid).transpose(0, 2, 1, 3)
         previous[..., model, :][..., positions] = values
     return previous
 
@@ -90,15 +90,16 @@ def weather_regime(frame):
 
 
 def sources_batch(frame, runs, provider):
-    forward = provider.get(frame)
+    selections = provider.select_runs(frame)
+    forward = provider.get(frame, selections=selections)
     day = pd.DatetimeIndex(frame.start_at).as_unit("ns").asi8[:, None] + np.arange(24) * HOUR.value
     columns, daily = {}, {}
     clocks = {}
     for i, source in enumerate(SOURCES):
         run = runs[source]
-        chose = run.select(frame.issue_at)
+        chose, prior = selections[source]
         init, release, basis = run.clocks(chose)
-        previous, previous_release, _ = run.clocks(run.select(frame.issue_at, previous=True))
+        previous, previous_release, _ = run.clocks(prior)
         raw = run.values(chose, day)[..., run.fields.index(TEMP)] * 1.8 + 32
         daily[source] = raw
         high, peak = day_summary(raw)
@@ -131,7 +132,7 @@ def sources_batch(frame, runs, provider):
 
     common_day = np.isfinite(np.stack(list(daily.values()), axis=-1)).all(axis=-1)
     matched = {name: day_summary(np.where(common_day, raw, np.nan)) for name, raw in daily.items()}
-    past = antecedent(runs, frame, forward.valid_at, provider.schema.stations, provider.schema.fields)
+    past = antecedent(runs, selections, forward.valid_at, provider.schema.stations, provider.schema.fields)
     enhanced = disagreements(forward, past, provider.schema)
     spatial = {}
     for pair in PAIRS:
@@ -251,8 +252,9 @@ class TrioDisagreement(Provider):
 
     def get(self, frame, hours=24):
         # The base provider uses the same station and field axes.
-        path = super().get(frame, hours)
-        prior = antecedent(self.by_source, frame, path.valid_at, self.schema.stations, self.schema.fields)
+        selections = self.select_runs(frame)
+        path = super().get(frame, hours, selections=selections)
+        prior = antecedent(self.by_source, selections, path.valid_at, self.schema.stations, self.schema.fields)
         extra = disagreements(path, prior, self.base_schema)
         additional = len(self.schema.models) - len(SOURCES)
         out = np.full((*path.values.shape[:3], additional, len(self.schema.fields)), np.nan, dtype="float32")

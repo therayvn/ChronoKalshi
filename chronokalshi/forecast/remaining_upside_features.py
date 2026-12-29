@@ -7,6 +7,7 @@ import pandas as pd
 
 from ..features import exact_observations, read_observations, solar_elevation, station_reports, weather_day
 from ..ifs_archive import TEMP
+from .data import match_climate_samples
 from .deterministic_features import day_summary, mean
 from .full_gnn_nwp import HOUR
 from .models import feature_sets
@@ -71,10 +72,8 @@ def observation_features(lake, frame, geography, threads):
                            ["before peak", "at peak", "after peak"], default="unknown")
         details = {"peak_timing": np.where(usable, timing, "unknown"),
                    "observed_peak_at": observed.where(usable)}
-        found = exact.reindex(pd.DatetimeIndex(frame.issue_at), method="nearest",
-                              tolerance=pd.Timedelta(minutes=10)).to_numpy()
-        future = exact.reindex(pd.DatetimeIndex(frame.issue_at + HOUR), method="nearest",
-                               tolerance=pd.Timedelta(minutes=10)).to_numpy()
+        found = match_climate_samples(exact, pd.DatetimeIndex(frame.issue_at))
+        future = match_climate_samples(exact, pd.DatetimeIndex(frame.issue_at + HOUR))
         delta = future - found
         details["realized_weather"] = np.select([
             ~within | (frame.minutes_left <= 60) | ~np.isfinite(delta),
@@ -117,12 +116,12 @@ def observation_features(lake, frame, geography, threads):
 
 
 def historical_warming(frame):
-    """Past observed-high upside under similar conditions, as of CLI publication."""
+    """Past observed-high upside at the same lead to CLI close, as of publication."""
     result = np.full((len(frame), 3), np.nan, dtype="float32")
     records = frame.loc[frame.observed_extreme.notna() & frame.actual.notna() & frame.label_at.gt(frame.issue_at)]
-    records = records.sort_values("issue_at").drop_duplicates(["day", "hour"])
+    records = records.sort_values("issue_at").drop_duplicates(["day", "minutes_left"])
     records = records.assign(upside=(records.actual - records.observed_extreme).clip(lower=0))
-    for fields, minimum in ((["hour"], 10), (["hour", "season"], 15), (["hour", "season", "regime"], 25)):
+    for fields, minimum in ((["minutes_left"], 10), (["minutes_left", "season"], 15), (["minutes_left", "season", "regime"], 25)):
         by_key = records.groupby(fields, observed=True).indices
         for key, ids in frame.groupby(fields, observed=True).indices.items():
             group = records.iloc[by_key.get(key, [])].sort_values("label_at")

@@ -12,6 +12,21 @@ The evaluation predicts the official post-window NWS CLINYC daily maximum. The s
 
 Boundaries embargo overlapping windows and labels issued after the next partition's first cutoff. Model comparisons retain the same test schedule. Missing predictions stay in the denominator and raw-model skill uses paired cutoffs. Full-year scores weight each date equally. The seven-day bootstrap resamples calendar blocks and retains the dependence among forecasts of the same outcome.
 
+## Central Park CLI calendar audit
+
+For target date D, the CLINYC window is [05:00 UTC on D, 05:00 UTC on D+1). The close is midnight EST or 1 a.m. EDT. A forecast issued at the close can belong to both adjacent target dates with different leads and outcomes. The key is the target date plus the exact UTC issue. On spring-forward day the civil clock skips 02:00. On fall-back day both 01:00 issues have distinct UTC keys. Both climate windows still contain 24 elapsed hours. The label comes from the summary date inside the CLI archive and is eligible for fitting after publication. [NWS observation periods](https://www.weather.gov/lot/weather_observations_faq) ? [NWS CLI issuance and format](https://www.weather.gov/media/directives/010_pdfs/pd01010004curr.pdf)
+
+The archived deterministic, single-run IFS, and extended probabilistic schedules passed the CLI boundary, issue clock, label timing, and split checks over 163,304 rows. All 95,193 labeled rows in the deterministic schedule also matched the current CLINYC value and publication time by summary date. In 2026, the March 7 and October 31 summaries were published on March 8 at 06:23 UTC and November 1 at 06:40 UTC, respectively. Their temperature outcomes stay attached to March 7 and October 31.
+
+The deterministic NBM replay now uses the latest released cycle with an in-window KNYC temperature when its usual cycle has zero overlap. At the endpoint the usual 04:00 UTC cycle starts with a +1 h temperature, exactly at the excluded upper boundary. Replaying the archived cycles restored NBM endpoint coverage from 5 of 381 test dates to 381 of 381. The Remaining Upside label and observation checks leave 380 dates. Raw runs can still have partial-day coverage. Remaining Upside groups historical warming by elapsed lead to the close. The notebook uses the same lead and shows the date count at each point. Retrospective temperature trajectories use nearest observations within the same CLI day.
+
+To generate new scores, prepare a deterministic snapshot with the corrected run selection and fit Remaining Upside against it. Earlier saved scores describe their original cohort.
+
+```powershell
+python -m chronokalshi.forecast.deterministic_run --phase prepare
+python -m chronokalshi.forecast.remaining_upside_run --phase all
+```
+
 ## Weather inputs
 
 The primary predictor uses Open-Meteo's continuous short-lead products. It retains source and model identity and never assigns a synthetic initialization timestamp. The archive records model grid coordinates, station identity, units, and missing values. Independent model groups expose coverage and their trailing atmospheric state, including temperature, wind, pressure, clouds, radiation, moisture, precipitation, and the available vertical and surface variables. IFS 0.25° is aligned to three-hour native grid hours. Current optional groups can have missing features at any cutoff.

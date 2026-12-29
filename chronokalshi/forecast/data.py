@@ -14,6 +14,8 @@ from ..features import (CONTEXT_COLUMNS, MINUTE_SOURCES, causal_report_samples,
 from ..store import atomic, months, utc
 
 EASTERN = "America/New_York"
+CLIMATE_DAY = pd.Timedelta(days=1)
+CLIMATE_OFFSET = pd.Timedelta(hours=5)
 WINDOWS = (5, 15, 60, 180, 720, 1440)
 OBS = ("temp_f", "dewpoint_f", "rh_pct", "wind_kt", "wind_from_deg", "pressure_hpa",
        "slp_hpa", "station_pressure_inhg", "precip_1min_in", *CONTEXT_COLUMNS)
@@ -22,6 +24,42 @@ NODE = ("temp_f", "dewpoint_f", "rh_pct", "wind_u", "wind_v", "pressure_hpa",
 STATIC = ("elevation_m", "coastline_km", "built_up_fraction", "water_fraction",
           "terrain_relief_m", "impervious_fraction")
 LOG = logging.getLogger(__name__)
+
+
+def climate_start_utc(days):
+    """Convert CLINYC summary dates to midnight Eastern standard time in UTC."""
+    return utc(days) + CLIMATE_OFFSET
+
+
+def cli_calendar_checks(frame):
+    """Check CLI windows, issue clocks and label timing on saved forecast rows."""
+    start = climate_start_utc(frame.day)
+    end = start + CLIMATE_DAY
+    local = frame.issue_at.dt.tz_convert(EASTERN)
+    day = start.dt.tz_localize(None).dt.normalize()
+    day_offset = (local.dt.tz_localize(None).dt.normalize() - day).dt.days
+    minutes_left = (end - frame.issue_at) // pd.Timedelta(minutes=1)
+    labels = frame.actual.notna()
+    by_day = frame.groupby("day", sort=False)
+    checks = {
+        "wrong_cli_window": start.ne(frame.start_at) | end.ne(frame.end_at),
+        "wrong_cli_lead": minutes_left.ne(frame.minutes_left) | minutes_left.lt(0),
+        "wrong_eastern_clock": (local.dt.strftime("%H:%M").ne(frame.clock_et)
+                                | local.dt.strftime("%z").ne(frame.offset_et)),
+        "wrong_cli_endpoint": frame.checkpoint.eq("endpoint").ne(frame.issue_at.eq(end)),
+        "cli_label_before_close": labels & (frame.label_at.isna() | frame.label_at.lt(end)),
+        "cli_label_available_at_issue": labels & frame.label_at.le(frame.issue_at) & frame.split.ne("excluded"),
+        "mixed_cli_labels": (by_day.actual.transform("nunique", dropna=False).gt(1)
+                             | by_day.label_at.transform("nunique", dropna=False).gt(1)),
+        "mixed_cli_splits": by_day.split.transform("nunique").gt(1),
+    }
+    if "local_day_offset" in frame:
+        checks["wrong_eastern_clock"] |= day_offset.ne(frame.local_day_offset)
+    for earlier, later in (("train", "validation"), ("train", "test"), ("validation", "test")):
+        next_issue = frame.loc[frame.split.eq(later), "issue_at"].min()
+        checks[f"{earlier}_label_overlaps_{later}"] = frame.split.eq(earlier) & (
+            frame.label_at.isna() | frame.label_at.ge(next_issue))
+    return checks
 
 
 def checkpoint_keys(frame):
@@ -40,8 +78,8 @@ def schedule(start, end, minutes):
     frames = []
     for day in days:
         first = (day - pd.Timedelta(hours=14)).tz_localize(EASTERN).tz_convert("UTC")
-        start_at = day.tz_localize("UTC") + pd.Timedelta(hours=5)
-        end_at = start_at + pd.Timedelta(days=1)
+        start_at = climate_start_utc(day)
+        end_at = start_at + CLIMATE_DAY
         issues = pd.date_range(first, end_at, freq=f"{minutes}min")
         local = issues.tz_convert(EASTERN)
         frames.append(pd.DataFrame(dict(
@@ -61,7 +99,7 @@ def schedule(start, end, minutes):
 def cli_labels(root, target):
     rows = read_files(sorted(root.glob("normalized/daily/source=nws_cli/year=*/rows.parquet")),
                       ["day", "max_f", "product_id", "issued_at", "product_fields_json"])
-    expected_end = utc(rows.day) + pd.Timedelta(hours=29)
+    expected_end = climate_start_utc(rows.day) + CLIMATE_DAY
     if target == "min":
         rows["actual"] = pd.to_numeric(rows.product_fields_json.map(
             lambda value: json.loads(value).get("low") if pd.notna(value) else None), errors="coerce")
@@ -175,11 +213,35 @@ def running_extremes(report, cohort, target):
     return out
 
 
+def match_climate_samples(samples, valid, tolerance=pd.Timedelta(minutes=10)):
+    """Match nearest observations within the same half-open CLI window."""
+    if samples.empty:
+        return np.full(len(valid), np.nan, dtype="float32")
+    observed = samples.index.as_unit("ns").asi8
+    requested = valid.as_unit("ns").asi8
+    insertion = observed.searchsorted(requested)
+    neighbors = np.stack([insertion - 1, insertion], axis=1).clip(0, len(observed) - 1)
+    times = observed[neighbors]
+    distance = np.abs(times - requested[:, None])
+    cli_day = (requested - CLIMATE_OFFSET.value) // CLIMATE_DAY.value
+    same_day = (times - CLIMATE_OFFSET.value) // CLIMATE_DAY.value == cli_day[:, None]
+    distance = np.where(same_day, distance, tolerance.value + 1)
+    chosen = np.where(distance[:, 0] < distance[:, 1], 0, 1)
+    rows = np.arange(len(requested))
+    return np.where(distance[rows, chosen] <= tolerance.value,
+                    samples.to_numpy()[neighbors[rows, chosen]], np.nan).astype("float32")
+
+
+def observation_cache_version(settings, *, version=6):
+    keys = ("issue_minutes", "context_minutes", "context_steps", "trajectory_minutes")
+    return f"obs{version}_" + "_".join(str(settings[key]) for key in keys)
+
+
 def _observation_month(root, cache, stations, settings, interval, *, cutoff=None):
     first, last = interval
     cadence, step, length, trajectory = (settings[k] for k in (
         "issue_minutes", "context_minutes", "context_steps", "trajectory_minutes"))
-    version = f"obs5_{cadence}_{step}_{length}_{trajectory}"
+    version = observation_cache_version(settings)
     path = cache / version / f"{first:%Y-%m-%d}_{last:%Y-%m-%d}.parquet"
     if cutoff is None and path.exists():
         return pd.read_parquet(path)
@@ -210,8 +272,7 @@ def _observation_month(root, cache, stations, settings, interval, *, cutoff=None
         contexts.append(series[list(NODE)].to_numpy()[context_positions][locator])
         if cutoff is None:
             exact = exact_observations(rows, station.station, research_event_time=True).temp_f.dropna()
-            matched = (exact.reindex(valid, method="nearest", tolerance=pd.Timedelta(minutes=10))
-                       .to_numpy(dtype=np.float32).reshape(len(days), -1))
+            matched = match_climate_samples(exact, valid).reshape(len(days), -1)
             verified.append(matched)
         if station.station == "KNYC":
             for extreme in ("max", "min"):

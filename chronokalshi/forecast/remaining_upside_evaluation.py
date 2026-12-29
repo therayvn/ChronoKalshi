@@ -27,7 +27,8 @@ ARCHIVE = {
     "lightgbm_residual_ifs_residual_calibrated": "Archived Residual LightGBM",
     "stgnn_static": "Archived Static GNN", "full_gnn": "Archived Full GNN",
 }
-GROUPS = ("hour", "season", "regime", "peak_timing", "realized_weather", "front_proxy", "disagreement", "floor_group")
+GROUPS = ("hour", "minutes_left", "season", "regime", "peak_timing", "realized_weather", "front_proxy",
+          "disagreement", "floor_group")
 IDENTITY = ["model", "configuration", "architecture", "objective", "method"]
 
 
@@ -210,7 +211,7 @@ def comparisons(scores, settings):
                 info.index.isin((f"Raw {config}", "Archived Crazy 8"))) | (info.architecture.eq("archived") & (
                     info.index.str.lower().str.contains(engine.replace("_", " "), regex=False)))]
             for reference in (*controls.index, *external):
-                slices = (None, *GROUPS) if reference in controls.index else (None, "hour")
+                slices = (None, *GROUPS) if reference in controls.index else (None, "hour", "minutes_left")
                 left, right = by_model[reference], by_model[candidate]
                 for group in slices:
                     result = paired_rows(left, right, days, counts, group)

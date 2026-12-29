@@ -211,6 +211,40 @@ class Runs:
                                    selected[known], -1)
         return selected
 
+    def select_target_runs(self, frame):
+        """Use an older released NBH cycle if the newest misses the target CLI window."""
+        current = self.select(frame.issue_at)
+        previous = self.select(frame.issue_at, previous=True)
+        if self.source != "nbm" or not (current >= 0).any():
+            return current, previous
+
+        issued = pd.DatetimeIndex(frame.issue_at).as_unit("ns").asi8
+        starts = pd.DatetimeIndex(frame.start_at).as_unit("ns").asi8
+        ends = pd.DatetimeIndex(frame.end_at).as_unit("ns").asi8
+        station, field = self.stations.index("KNYC"), self.fields.index(TEMP)
+
+        def covers(cycle, rows):
+            init = self.inits[cycle] // HOUR.value * HOUR.value
+            start = np.clip((starts[rows] - init) // HOUR.value, 0, self.lengths[cycle])
+            end = np.clip((ends[rows] - init) // HOUR.value, 0, self.lengths[cycle])
+            first, last = self.offsets[cycle], self.offsets[cycle] + self.lengths[cycle]
+            finite = np.isfinite(mapped_array(self.files[cycle])[first:last, station, field])
+            count = np.r_[0, np.cumsum(finite)]
+            return count[end] > count[start]
+
+        for cycle in np.unique(current[current >= 0]):
+            rows = np.flatnonzero(current == cycle)
+            for row in rows[~covers(cycle, rows)]:
+                oldest = self.inits.searchsorted(issued[row] - self.max_age, side="right")
+                candidates = np.arange(cycle - 1, oldest - 1, -1)
+                candidates = candidates[self.releases[candidates] <= issued[row]]
+                for i, older in enumerate(candidates):
+                    if covers(older, row):
+                        current[row] = older
+                        previous[row] = candidates[i + 1] if i + 1 < len(candidates) else -1
+                        break
+        return current, previous
+
     def clocks(self, selected):
         present = selected >= 0
         init, release = (np.full(len(selected), NAT, dtype="int64") for _ in range(2))
@@ -265,13 +299,18 @@ class Provider:
         self.schema = Schema(self.runs[0].stations, tuple(sources), fields)
         self.positions = [[fields.index(field) for field in run.fields] for run in self.runs]
 
-    def get(self, frame, hours=24):
+    def select_runs(self, frame):
+        return {run.source: run.select_target_runs(frame) for run in self.runs}
+
+    def get(self, frame, hours=24, *, selections=None):
+        if selections is None:
+            selections = self.select_runs(frame)
         times = clock_features(frame, hours)
         values = np.full((len(frame), len(self.schema.stations), hours, len(self.runs),
                           len(self.schema.fields)), np.nan, dtype="float32")
         clocks = []
         for model, (run, positions) in enumerate(zip(self.runs, self.positions, strict=True)):
-            selected = run.select(frame.issue_at)
+            selected, _ = selections[run.source]
             values[..., model, :][..., positions] = run.values(selected, times[0]).transpose(0, 2, 1, 3)
             clocks.append(run.clocks(selected))
         init, released, basis = (np.stack(axis, axis=1) for axis in zip(*clocks, strict=True))

@@ -2,6 +2,7 @@
 
 import tomllib
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,24 @@ class DeterministicNWPTests(unittest.TestCase):
                                  "2026-06-01 10:00Z"])
         np.testing.assert_array_equal(runs.select(issues), [-1, 2, 2, -1])
         np.testing.assert_array_equal(runs.select(issues, previous=True), [-1, 0, 1, -1])
+
+    def test_nbm_roll_falls_back_to_a_released_cycle_covering_the_cli_day(self):
+        init = pd.to_datetime(["2026-11-01 01:00Z", "2026-11-01 02:00Z",
+                               "2026-11-01 03:00Z", "2026-11-01 04:00Z"])
+        released = pd.to_datetime(["2026-11-01 01:30Z", "2026-11-01 02:30Z",
+                                   "2026-11-01 05:15Z", "2026-11-01 04:30Z"])
+        run_index = pd.DataFrame({"init_at": init, "available_at": released, "basis": "recorded",
+                                  "file": "fixture", "offset": np.arange(4) * 6, "length": 6})
+        grid = np.full((4, 6, 1, 1), 10.)
+        grid[:, 0] = np.nan
+        runs = Runs("nbm", run_index, ["KNYC"], ["temperature_2m"], 25)
+        rows = pd.DataFrame({"issue_at": pd.Timestamp("2026-11-01 05:00Z"),
+                             "start_at": pd.to_datetime(["2026-10-31 05:00Z", "2026-11-01 05:00Z"]),
+                             "end_at": pd.to_datetime(["2026-11-01 05:00Z", "2026-11-02 05:00Z"])})
+        with patch("chronokalshi.forecast.deterministic_nwp.mapped_array", return_value=grid.reshape(-1, 1, 1)):
+            current, previous = runs.select_target_runs(rows)
+            np.testing.assert_array_equal(current, [1, 3])
+            np.testing.assert_array_equal(previous, [0, 1])
 
     def test_conditional_errors_wait_for_publication(self):
         day = pd.date_range("2026-06-01", periods=8, tz="UTC")

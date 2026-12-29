@@ -62,8 +62,7 @@ def workspace(lake, run, cache):
     input_paths = [run / "manifest.json", run / "schedule.parquet", *run.glob("models/*.pt"),
                    *lake.glob("metadata/*.parquet"), *lake.glob("normalized/daily/source=nws_cli/year=*/*.parquet"),
                    *lake.glob("normalized/nwp/source=open_meteo_history/model=*/month=*/rows.parquet")]
-    version = (f"obs5_{settings['issue_minutes']}_{settings['context_minutes']}_"
-               f"{settings['context_steps']}_{settings['trajectory_minutes']}")
+    version = data.observation_cache_version(settings)
     input_paths.extend((lake / "forecast/cache" / version).glob("*.parquet"))
     sources = [Path(__file__).parent / name for name in
                ("gnn_explainability.py", "neural.py", "data.py", "stitched.py", "regimes.py")]

@@ -100,23 +100,28 @@ def observation_frame(lake, cache, settings):
     by_month = {}
     for path in observation_files(lake, settings):
         by_month.setdefault(path.parent.name, []).append(path)
-    cadence, step, length, trajectory = (settings[key] for key in
-                                         ("issue_minutes", "context_minutes", "context_steps", "trajectory_minutes"))
-    version = f"obs5_{cadence}_{step}_{length}_{trajectory}"
+    versions = (data.observation_cache_version(settings), data.observation_cache_version(settings, version=5))
 
     def load(interval):
         first, stop = interval
         prior = first - pd.Timedelta(days=3)
-        inputs = [lake / "metadata/stations.parquet", Path(data.__file__)]
+        sources = [lake / "metadata/stations.parquet"]
         for month in (prior, first, stop):
-            inputs.extend(by_month.get(f"month={month:%Y-%m}", []))
-        latest_source = max(path.stat().st_mtime_ns for path in inputs)
-        shared = lake / "forecast/cache" / version / f"{first:%Y-%m-%d}_{stop:%Y-%m-%d}.parquet"
-        if shared.exists() and shared.stat().st_mtime_ns >= latest_source:
-            columns = [key for key in pq.read_schema(shared).names
+            sources.extend(by_month.get(f"month={month:%Y-%m}", []))
+        latest_source = max(path.stat().st_mtime_ns for path in sources)
+        name = f"{first:%Y-%m-%d}_{stop:%Y-%m-%d}.parquet"
+        candidates = [lake / "forecast/cache" / version / name for version in versions]
+        for version in versions:
+            candidates.extend(cache.glob(f"*/{version}/{name}"))
+        fresh = [(path.stat().st_mtime_ns, path) for path in candidates if path.is_file()]
+        stamp, candidate = max(fresh, default=(0, None), key=lambda item: item[0])
+        if candidate is not None and stamp >= latest_source:
+            # Both cache versions use the same causal inputs. The retrospective trajectory differs.
+            columns = [key for key in pq.read_schema(candidate).names
                        if not key.startswith("retro_") and key != "verification"]
-            return pd.read_parquet(shared, columns=columns)
-        frame = data._observation_month(lake, cache / signature(inputs), geography, settings, interval)
+            return pd.read_parquet(candidate, columns=columns)
+        frame = data._observation_month(lake, cache / signature([Path(data.__file__), *sources]),
+                                        geography, settings, interval)
         return frame.drop(columns=[key for key in frame if key.startswith("retro_") or key == "verification"])
 
     with ThreadPoolExecutor(max_workers=min(3, settings["threads"])) as pool:
@@ -137,8 +142,9 @@ def observation_frame(lake, cache, settings):
 
 
 def audit_schedule(frame, runs):
-    checks = {"future_observation": frame.observation_cutoff_utc.gt(frame.issue_at),
-              "duplicate_issue_key": frame.duplicated(KEY)}
+    checks = data.cli_calendar_checks(frame)
+    checks.update(future_observation=frame.observation_cutoff_utc.gt(frame.issue_at),
+                  duplicate_issue_key=frame.duplicated(KEY))
     inventory_rows = []
     for source, run in runs.items():
         init, release = frame[f"{source}_init"], frame[f"{source}_release"]

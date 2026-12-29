@@ -132,7 +132,7 @@ def validate_schedule(schedule):
         "negative_forward_lead": schedule.first_forward_lead_hours.lt(0),
         "observation_cutoff_after_issue": schedule.observation_cutoff_utc.gt(schedule.issue_at),
         "duplicate_issue_key": schedule.duplicated(KEY),
-        "mixed_settlement_date_splits": schedule.groupby("day").split.transform("nunique").gt(1),
+        **data.cli_calendar_checks(schedule),
     }
     report = pd.DataFrame({"check": checks.keys(), "violations": [int(value.sum()) for value in checks.values()]})
     if report.violations.any():
