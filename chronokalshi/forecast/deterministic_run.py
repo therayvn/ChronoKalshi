@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
 DEFAULT_CONFIG = ROOT / "config/deterministic_nwp.toml"
 DEFAULT_OUTPUT = "forecast/deterministic_nwp"
+STATION_FEED_POINTER = "station_feed_latest.json"
 
 
 def configuration(path):
@@ -100,7 +101,9 @@ def observation_frame(lake, cache, settings):
     by_month = {}
     for path in observation_files(lake, settings):
         by_month.setdefault(path.parent.name, []).append(path)
-    versions = (data.observation_cache_version(settings), data.observation_cache_version(settings, version=5))
+    versions = (data.observation_cache_version(settings),)
+    if "station_feed_delay_minutes" not in settings:
+        versions += (data.observation_cache_version(settings, version=5),)
 
     def load(interval):
         first, stop = interval
@@ -128,7 +131,8 @@ def observation_frame(lake, cache, settings):
         raw = pd.concat(pool.map(load, months(settings["start"], settings["end"])), ignore_index=True)
     raw["observed_extreme"] = raw["observed_max"]
     edges = pd.read_parquet(lake / "metadata/edges.parquet")
-    frame = observation_delay(raw, tuple(geography.station), settings)
+    frame = (raw.assign(observation_cutoff_utc=raw.issue_at) if "station_feed_delay_minutes" in settings
+             else observation_delay(raw, tuple(geography.station), settings))
     frame = data.add_labels(data.shared_features(frame, geography, edges), data.cli_labels(lake, "max"))
     frame["split"] = data.split_days(frame, settings, settings["start"])
     frame.loc[frame.actual.isna() | frame.label_at.le(frame.issue_at), "split"] = "excluded"
@@ -193,13 +197,19 @@ def schedule_only(frame):
     return frame.drop(columns=drop)
 
 
-def run(lake, output, path, phase, models, families):
+def run(lake, output, path, phase, models, families, *, station_feed_delay_minutes=None):
     definitions, settings = configuration(path)
+    pointer_name = "latest.json"
+    if station_feed_delay_minutes is not None:
+        if station_feed_delay_minutes < 0:
+            raise ValueError("Station feed delay must be nonnegative")
+        settings.update(station_feed_delay_minutes=station_feed_delay_minutes, observation_delay_minutes=0)
+        pointer_name = STATION_FEED_POINTER
     torch.set_num_threads(settings["threads"])
     output.mkdir(parents=True, exist_ok=True)
     with FileLock(output / "workflow.lock"):
         if phase == "report":
-            pointer = json.loads((output / "latest.json").read_text(encoding="utf-8"))
+            pointer = json.loads((output / pointer_name).read_text(encoding="utf-8"))
             target = output / pointer["run"]
             manifest = json.loads((target / "configuration.json").read_text(encoding="utf-8"))
             report(lake, target, pd.read_parquet(target / "schedule.parquet"), manifest["settings"])
@@ -239,7 +249,7 @@ def run(lake, output, path, phase, models, families):
         write(target, "schedule", schedule)
         if not prepared.exists():
             write(target, "prepared", frame)
-        json_write(output / "latest.json", {"run": target.relative_to(output).as_posix()})
+        json_write(output / pointer_name, {"run": target.relative_to(output).as_posix()})
         LOG.info("Prepared %d issuances. Inspect coverage.parquet for cohort readiness.", len(frame))
         if phase in ("train", "all"):
             status = []
@@ -263,13 +273,16 @@ def main(argv=None):
     parser.add_argument("--lake", type=Path, default=Path("data"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--station-feed-delay-minutes", type=int,
+                        help="Use KNYC METAR and nearby ASOS/METAR with a per-report delay, in a separate snapshot")
     parser.add_argument("--phase", choices=("inventory", "prepare", "train", "report", "all"), default="all")
     parser.add_argument("--model", action="append", choices=tuple(PRIMARY | ABLATIONS))
     parser.add_argument("--family", action="append", choices=FAMILIES)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     path = run(args.lake, args.output or args.lake / DEFAULT_OUTPUT, args.config, args.phase,
-               args.model or tuple(PRIMARY | ABLATIONS), args.family or FAMILIES)
+               args.model or tuple(PRIMARY | ABLATIONS), args.family or FAMILIES,
+               station_feed_delay_minutes=args.station_feed_delay_minutes)
     print(path.resolve())
 
 

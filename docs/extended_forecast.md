@@ -20,10 +20,10 @@ The archived deterministic, single-run IFS, and extended probabilistic schedules
 
 The deterministic NBM replay now uses the latest released cycle with an in-window KNYC temperature when its usual cycle has zero overlap. At the endpoint the usual 04:00 UTC cycle starts with a +1 h temperature, exactly at the excluded upper boundary. Replaying the archived cycles restored NBM endpoint coverage from 5 of 381 test dates to 381 of 381. The Remaining Upside label and observation checks leave 380 dates. Raw runs can still have partial-day coverage. Remaining Upside groups historical warming by elapsed lead to the close. The notebook uses the same lead and shows the date count at each point. Retrospective temperature trajectories use nearest observations within the same CLI day.
 
-To generate new scores, prepare a deterministic snapshot with the corrected run selection and fit Remaining Upside against it. Earlier saved scores describe their original cohort.
+To reproduce the Remaining Upside station-feed refit, prepare its deterministic snapshot and train against it. KNYC uses METAR and SPECI reports. The eight nearby airport stations use one-minute ASOS, with METAR available for missing fields and minutes. The replay applies a two-minute delay to each report and honors later recorded receipts. The airport archives provide sample values for the simulated live feed. Archived KNYC minute data contributes to retrospective diagnostics such as peak timing. Earlier saved scores use their original station policy and cohort.
 
 ```powershell
-python -m chronokalshi.forecast.deterministic_run --phase prepare
+python -m chronokalshi.forecast.deterministic_run --phase prepare --station-feed-delay-minutes 2
 python -m chronokalshi.forecast.remaining_upside_run --phase all
 ```
 

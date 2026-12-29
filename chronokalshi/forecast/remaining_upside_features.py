@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
 
-from ..features import exact_observations, read_observations, solar_elevation, station_reports, weather_day
+from ..features import exact_observations, read_observations, solar_elevation, weather_day
 from ..ifs_archive import TEMP
-from .data import match_climate_samples
+from .data import forecast_station_reports, match_climate_samples
 from .deterministic_features import day_summary, mean
 from .full_gnn_nwp import HOUR
 from .models import feature_sets
@@ -47,14 +47,14 @@ def station_high(reports, rows):
     return high, age
 
 
-def observation_features(lake, frame, geography, threads):
+def observation_features(lake, frame, geography, settings):
     """Read only temperature reports for the station-day extrema and peak regimes."""
     out, diagnostics = {}, {}
     first, end = frame.start_at.min(), frame.end_at.max()
 
     def station_values(station):
         raw = read_observations(lake, [station], first, end, ["temp_f"])
-        high, age = station_high(station_reports(raw, station), frame)
+        high, age = station_high(forecast_station_reports(raw, station, settings), frame)
         if station != "KNYC":
             return station, high, age, {}
         exact = exact_observations(raw, station, research_event_time=True).temp_f.dropna()
@@ -81,7 +81,7 @@ def observation_features(lake, frame, geography, threads):
         ], ["unknown", "continued warming", "daylight cooling"], default="other")
         return station, high, age, details
 
-    with ThreadPoolExecutor(max_workers=min(threads, 3)) as pool:
+    with ThreadPoolExecutor(max_workers=min(settings["threads"], 3)) as pool:
         for station, high, age, detail in pool.map(station_values, geography.station):
             temp = frame[f"{station}__temp_f"].to_numpy()
             if station == "KNYC":

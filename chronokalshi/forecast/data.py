@@ -234,7 +234,22 @@ def match_climate_samples(samples, valid, tolerance=pd.Timedelta(minutes=10)):
 
 def observation_cache_version(settings, *, version=6):
     keys = ("issue_minutes", "context_minutes", "context_steps", "trajectory_minutes")
-    return f"obs{version}_" + "_".join(str(settings[key]) for key in keys)
+    base = f"obs{version}_" + "_".join(str(settings[key]) for key in keys)
+    delay = settings.get("station_feed_delay_minutes")
+    return base if delay is None else f"{base}_station_feeds_{delay}min"
+
+
+def forecast_station_reports(rows, station, settings):
+    """Simulate the station feeds available for an operational forecast."""
+    delay = settings.get("station_feed_delay_minutes")
+    if delay is None:
+        return station_reports(rows, station)
+    sources = ("iem_metar",) if station == "KNYC" else ("iem_metar", *MINUTE_SOURCES)
+    reports = station_reports(rows.loc[rows.source.isin(sources)], station)
+    if not reports.empty:
+        floor = reports.observed_at + pd.Timedelta(minutes=delay)
+        reports["available_at"] = reports.available_at.where(reports.available_at.ge(floor), floor)
+    return reports
 
 
 def _observation_month(root, cache, stations, settings, interval, *, cutoff=None):
@@ -265,7 +280,7 @@ def _observation_month(root, cache, stations, settings, interval, *, cutoff=None
         observation_stop = (ticks[-1] + pd.Timedelta(nanoseconds=1) if cutoff is not None
                             else ticks[-1] + pd.Timedelta(minutes=11))
         rows = read_observations(root, [station.station], grid[0] - pd.Timedelta(hours=2), observation_stop, OBS)
-        reports = station_reports(rows, station.station)
+        reports = forecast_station_reports(rows, station.station, settings)
         series = station_grid(reports, grid, 75, 5)
         at_issue = series.loc[ticks].iloc[locator].reset_index(drop=True).add_prefix(f"{station.station}__")
         features.append(at_issue)

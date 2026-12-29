@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
+from chronokalshi.forecast.data import forecast_station_reports, running_extremes, station_grid
 from chronokalshi.forecast.remaining_upside import (
     Forecast, calibrate, fit_calibration, reconstruct, settlement_bucket_probabilities, targets,
 )
@@ -16,6 +17,27 @@ from chronokalshi.forecast.remaining_upside_trees import fit_point_spread
 
 
 class RemainingUpsideTests(unittest.TestCase):
+    def test_station_feeds_respect_release_times_in_state_and_running_high(self):
+        observed = pd.Timestamp("2026-07-04 17:00", tz="UTC")
+        ticks = pd.date_range(observed, periods=7, freq="min")
+        records = pd.DataFrame({
+            "station": ["KNYC", "KNYC", "KNYC", "KNYC", "KLGA", "KLGA"],
+            "source": ["iem_metar", "iem_minute", "noaa_asos_minute", "noaa_ghcnh", "iem_minute", "iem_minute"],
+            "observed_at": [observed] * 5 + [ticks[1]],
+            "received_at": [pd.NaT] * 5 + [ticks[5]],
+            "record_id": range(6),
+            "temp_f": [72., 100., 101., 102., 73., 76.],
+        })
+        settings = {"station_feed_delay_minutes": 2}
+        cohort = pd.DataFrame({"day": "2026-07-04", "issue_at": ticks, "observation_cutoff_utc": ticks})
+        center = forecast_station_reports(records, "KNYC", settings)
+        airport = forecast_station_reports(records, "KLGA", settings)
+        for reports, expected in ((center, [np.nan, np.nan, 72., 72., 72., 72., 72.]),
+                                  (airport, [np.nan, np.nan, 73., 73., 73., 76., 76.])):
+            np.testing.assert_allclose(station_grid(reports, ticks, 75, 5).temp_f, expected)
+            np.testing.assert_allclose(running_extremes(reports, cohort, "max"), expected)
+            np.testing.assert_allclose(station_high(reports, cohort)[0], expected)
+
     def test_listed_buckets_keep_tail_probability_and_partition_the_grid(self):
         mass = np.array([[.1, .2, .3, .4], [.4, .1, .2, .3]])
         buckets = settlement_bucket_probabilities(mass, [72, 73, 74, 75], [-np.inf, 74], [73, np.inf])

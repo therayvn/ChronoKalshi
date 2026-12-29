@@ -21,7 +21,9 @@ from .deterministic_evaluation import archived
 from .deterministic_features import TrioDisagreement
 from .deterministic_models import PRIMARY, attribution_ids, slug
 from .deterministic_nwp import SOURCES, Provider, prepare_runs
-from .deterministic_run import DEFAULT_OUTPUT as DETERMINISTIC, json_write, observation_files, time_range
+from .deterministic_run import (
+    DEFAULT_OUTPUT as DETERMINISTIC, STATION_FEED_POINTER, json_write, observation_files, time_range,
+)
 from .extended_metrics import KEY
 from .gnn_explainability import signature
 from .ifs_run import station_registry
@@ -35,8 +37,8 @@ SPLITS = ("train", "validation", "test")
 GRAPH = ("static_gnn", "full_gnn")
 
 
-def read_pointer(root):
-    return root / json.loads((root / "latest.json").read_text(encoding="utf-8"))["run"]
+def read_pointer(root, filename="latest.json"):
+    return root / json.loads((root / filename).read_text(encoding="utf-8"))["run"]
 
 
 def calendar(lake, frame, settings):
@@ -120,7 +122,7 @@ def prepare(lake, benchmark, output, definitions, settings):
     pd.testing.assert_frame_equal(schedule.loc[keep, KEY].reset_index(drop=True), frame[KEY])
     for label, mask in cohorts.items():
         frame[f"use_{slug(label)}"] = mask[keep]
-    obs, diagnostics = observation_features(lake, frame, geo, settings["threads"])
+    obs, diagnostics = observation_features(lake, frame, geo, settings)
     history = historical_warming(schedule).loc[keep].reset_index(drop=True)
     frame = pd.concat([frame, obs, diagnostics, history], axis=1)
     pressure = frame.KNYC__pressure_change_180
@@ -342,7 +344,10 @@ def main(argv=None):
     root = args.output or args.lake / DEFAULT_OUTPUT
     if (args.resume or args.phase == "report") and not args.benchmark:
         args.benchmark = Path(json.loads((read_pointer(root) / "configuration.json").read_text())["benchmark"])
-    benchmark = args.benchmark or read_pointer(args.lake / DETERMINISTIC)
+    if args.benchmark is None and not (args.lake / DETERMINISTIC / STATION_FEED_POINTER).is_file():
+        parser.error("prepare a station-feed snapshot with deterministic_run --phase prepare "
+                     "--station-feed-delay-minutes 2, or pass --benchmark explicitly")
+    benchmark = args.benchmark or read_pointer(args.lake / DETERMINISTIC, STATION_FEED_POINTER)
     result = run(args.lake, root, benchmark, args.phase, args.configuration or tuple(PRIMARY),
                  args.method or trees.METHODS, args.family or (*trees.ENGINES, *GRAPH), resume=args.resume)
     print(result.resolve())
