@@ -92,7 +92,7 @@ def file_snapshot(lake, table, settings):
     code = [*forecast.glob("deterministic_*.py"),
             *(forecast / f"{name}.py" for name in ("data", "neural", "full_gnn", "full_gnn_nwp", "ifs_run",
                                                    "models", "clock_blend", "distributions")),
-            ROOT / "chronokalshi/features.py"]
+            ROOT / "chronokalshi/features.py", ROOT / "chronokalshi/temperature.py"]
     return signature([*paths, *code, *observation_files(lake, settings)])
 
 
@@ -102,8 +102,6 @@ def observation_frame(lake, cache, settings):
     for path in observation_files(lake, settings):
         by_month.setdefault(path.parent.name, []).append(path)
     versions = (data.observation_cache_version(settings),)
-    if "station_feed_delay_minutes" not in settings:
-        versions += (data.observation_cache_version(settings, version=5),)
 
     def load(interval):
         first, stop = interval
@@ -119,7 +117,6 @@ def observation_frame(lake, cache, settings):
         fresh = [(path.stat().st_mtime_ns, path) for path in candidates if path.is_file()]
         stamp, candidate = max(fresh, default=(0, None), key=lambda item: item[0])
         if candidate is not None and stamp >= latest_source:
-            # Both cache versions use the same causal inputs. The retrospective trajectory differs.
             columns = [key for key in pq.read_schema(candidate).names
                        if not key.startswith("retro_") and key != "verification"]
             return pd.read_parquet(candidate, columns=columns)

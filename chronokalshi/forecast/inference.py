@@ -8,6 +8,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+from ..temperature import floor_argument
 from . import data, nwp
 from .distributions import Distribution, constrain, quantile_samples
 
@@ -50,7 +51,7 @@ def predict_artifact(artifact, frame, products, settings):
         q = np.column_stack([m.predict(last) for m in fitted])
     else:
         return point, Distribution(np.array([point]), settings["outcome_min"], settings["outcome_max"])
-    return point, _distribution(q + base, model["levels"], frame.observed_extreme.iat[-1], settings)
+    return point, _distribution(q + base, model["levels"], floor_argument(frame, settings["target"], settings["measurement_slack_f"])[-1], settings)
 
 
 def _distribution(q, levels, observed, settings):
@@ -101,7 +102,7 @@ def _neural(artifact, frame, products, settings):
             torch.as_tensor(state, dtype=torch.float32))
     base = last[saved["residual_base"]] if saved["residual_base"] else 0.
     q = q.numpy() * saved["scale"] + saved["center"] + base
-    dist = _distribution(q, saved["levels"], last.observed_extreme, settings)
+    dist = _distribution(q, saved["levels"], floor_argument(frame, settings["target"], settings["measurement_slack_f"])[-1], settings)
     return dist.median, dist
 
 

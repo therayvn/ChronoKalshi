@@ -7,7 +7,7 @@ from scipy.special import ndtri
 from xgboost import XGBClassifier, XGBRegressor
 
 from .models import tree_attributions
-from .remaining_upside import Forecast, calibrate, offsets, reconstruct, targets
+from .remaining_upside import Forecast, calibrate, offsets, reconstruct, targets, with_uncertainty
 
 ENGINES = ("xgboost", "lightgbm")
 METHODS = ("point", "quantile", "hurdle", "zero_inflated", "distributional")
@@ -65,6 +65,7 @@ def fit(engine, objective, method, x, rows, sources, settings, *, point=None, ev
             raise ValueError("The hurdle fit requires at least 30 instances of each exceedance class")
         saved["event"] = event_model if event_model is not None else estimator(
             engine, settings, classifier=True).fit(x, positive.astype(int))
+        saved["nonexceed"] = np.quantile(high_upside[~positive], (np.arange(settings["samples"]) + .5) / settings["samples"])
         subset = x.loc[positive]
         if method == "hurdle":
             saved["quantile"] = quantile_models(engine, subset, y[positive], settings)
@@ -109,9 +110,12 @@ def predict(saved, frame, settings, *, x=None):
         draws = np.exp(np.clip(saved["center"].predict(x)[:, None] + saved["log_sd"] * z, -15, 5))
     if method in ("hurdle", "zero_inflated"):
         p_exceed = saved["event"].predict_proba(x)[:, 1]
+        high = frame.observed_extreme.to_numpy()
+        residuals = saved.get("nonexceed", np.zeros(1))
+        nonexceed = reconstruct(np.broadcast_to(residuals, (len(frame), len(residuals))), frame, "high")
         return Forecast.hurdle(reconstruct(draws, frame, objective, sources, positive=True),
-                               frame.observed_extreme.to_numpy(), p_exceed)
-    return Forecast.uniform(reconstruct(draws, frame, objective, sources))
+                               high, p_exceed, nonexceed=nonexceed)
+    return Forecast.uniform(with_uncertainty(reconstruct(draws, frame, objective, sources), frame, settings))
 
 
 def predict_checkpoint(path, frame, settings):

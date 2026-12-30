@@ -107,6 +107,7 @@ def archive(frame, models, products, settings, directory):
     ledger = frame.reindex(columns=["day", "issue_at", "split", "stage", "checkpoint", "minutes_left", "clock_et", "offset_et",
                     "actual", "observed_extreme", "label_product", "label_at", "available_regime", "regimes",
                     "season", "network_coverage", "nwp__disagreement", "KNYC__wind_from_deg",
+                    *[name for name in frame if name.startswith("running_high_")],
                     "KNYC__minute_temp_available", "settlement_f", "settlement_at", "settlement_series"])
     scored, availability = [], []
     month = frame.day.str[:7]

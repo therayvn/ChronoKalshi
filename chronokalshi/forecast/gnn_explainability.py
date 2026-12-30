@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from ..temperature import floor_argument
 from . import blending, data, regimes, stitched
 from .distributions import constrain, quantile_samples, settlement_bins
 from .extended import cached
@@ -172,7 +173,7 @@ def trained_model(run, inputs, name, ids):
 def mass_from_quantiles(quantiles, frame, settings, levels, *, clip=True):
     samples = quantile_samples(quantiles, levels, settings["samples"])
     if clip:
-        samples = constrain(samples, frame.observed_extreme, settings["target"], settings["measurement_slack_f"])
+        samples = constrain(samples, floor_argument(frame, settings["target"], settings["measurement_slack_f"]), settings["target"], settings["measurement_slack_f"])
     return mass_from_samples(samples, settings)
 
 

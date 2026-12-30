@@ -13,6 +13,7 @@ from filelock import FileLock
 import numpy as np
 import pandas as pd
 
+from ..temperature import floor_argument
 from ..store import atomic
 from . import blending, data, nwp, stitched
 from .evaluate import archive
@@ -46,7 +47,7 @@ def raw_benchmarks(lake, frame, predict, settings):
 
 def raw_final_outcomes(frame, models, calibration, settings):
     """Compare forecasts of the full daily outcome, using as-of observations for elapsed hours."""
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"])
     started = frame.issue_at.gt(frame.start_at).to_numpy()
     target = settings["target"]
     updated = []
@@ -89,7 +90,7 @@ def run(lake, directory, settings, checkpoint, *, resume=False, skip_chronos=Fal
     model_dir.mkdir(exist_ok=True)
     settings = dict(settings, settlement_crps=True, statistical_raw_models=[])
     signature = dict(settings=settings, checkpoint=str(checkpoint), skip_chronos=skip_chronos,
-                     version="extended-1")
+                     version="extended-2" if settings["target"] == "max" else "extended-1")
     signature_path = directory / "configuration.json"
     if signature_path.exists() and json.loads(signature_path.read_text()) != signature:
         raise ValueError("Use a new output directory when changing a run configuration")
@@ -140,7 +141,7 @@ def run(lake, directory, settings, checkpoint, *, resume=False, skip_chronos=Fal
     write(directory, "splits", summary)
     prior = labels.loc[labels.label_at.lt(frame.loc[validation, "issue_at"].min())]
     models = statistical(frame, train, calibration, held, settings, prior)
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"], settings["measurement_slack_f"])
     from .distributions import constrain
 
     for model in models:

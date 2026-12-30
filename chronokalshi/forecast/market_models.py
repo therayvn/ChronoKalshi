@@ -10,8 +10,8 @@ import pyarrow.parquet as pq
 
 from ..features import read_files, read_observations, station_reports
 from ..store import utc
+from ..temperature import HIGH_COLUMNS, running_high
 from .clock_blend import CRAZY8, SmoothClockBlend, fit_clock_blend, pool_pair
-from .data import running_extremes
 from .extended_metrics import clock_slot
 
 KEY = ["day", "issue_at"]
@@ -347,7 +347,8 @@ def weather_context(lake, hours, *, missing_receipt_delay_minutes=60):
     if not reports.empty:
         assumed = reports.observed_at + pd.Timedelta(minutes=missing_receipt_delay_minutes)
         reports["available_at"] = reports.available_at.where(utc(reports.received_at).notna(), assumed)
-    out["observed_high"] = running_extremes(reports, out, "max")
+    out = out.join(running_high(reports, out))
+    out["observed_high"] = out[HIGH_COLUMNS[0]]
     if reports.empty:
         return out.assign(temp_now=np.nan, temp_3h_ago=np.nan, temp_change_3h=np.nan,
                           observation_age=np.nan), receipt_missing

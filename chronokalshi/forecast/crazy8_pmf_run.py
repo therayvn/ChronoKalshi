@@ -12,6 +12,7 @@ import pandas as pd
 import torch
 
 from ..store import atomic
+from ..temperature import floor_argument
 from . import data
 from . import crazy8_pmf as pmf
 from . import crazy8_pmf_data as inputs
@@ -24,7 +25,8 @@ LOG = logging.getLogger(__name__)
 def weather_artifacts(root, output, calendar, settings, *, midnight_only=False):
     prefix = "midnight_" if midnight_only else ""
     manifest = output / f"{prefix}weather_cache.json"
-    description = {"calendar": [calendar["start"], calendar["end"]], "settings": settings}
+    description = {"calendar": [calendar["start"], calendar["end"]], "settings": settings,
+                   "observation_version": data.observation_cache_version(settings)}
     names = ("weather.parquet", "history.npy", "nwp_nodes.npy", "daily_weather.parquet")
     paths = [output / f"{prefix}{name}" for name in names]
     if not manifest.exists() or json.loads(manifest.read_text()) != description or not all(p.exists() for p in paths):
@@ -111,7 +113,8 @@ def run(root, output, config, phase):
     settings["ifs"]["allow_hindcasts"] = False
     settings["threads"] = training["threads"]
     support = np.arange(settings["outcome_min"] - 1, settings["outcome_max"] + 2)
-    configuration = dict(config=config, weather=settings, integer_support=support.tolist())
+    configuration = dict(config=config, weather=settings, integer_support=support.tolist(),
+                         observation_version=data.observation_cache_version(settings))
     torch.set_num_threads(training["threads"])
     with FileLock(output / "run.lock"):
         path = output / "training_configuration.json"
@@ -127,7 +130,8 @@ def run(root, output, config, phase):
             frame = pd.concat([frame, midnight], ignore_index=True)
             history = np.concatenate([history, midnight_history])
             nodes = np.concatenate([nodes, midnight_nodes])
-        feasible = pmf.feasible_grid(support, frame.observed_extreme, settings["measurement_slack_f"])
+        slack = settings["measurement_slack_f"]
+        feasible = pmf.feasible_grid(support, floor_argument(frame, "max", slack), slack)
         bank, embedding, ledger = weather_folds(root, output, frame, history, nodes, calendar, training, support, feasible)
         if phase == "all":
             from .crazy8_pmf_experiment import finish

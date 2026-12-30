@@ -16,6 +16,7 @@ from pyarrow.parquet import read_schema
 from ..features import read_observations, station_reports
 from ..ifs_archive import TEMP
 from ..store import atomic
+from ..temperature import HIGH_COLUMNS, floor_argument
 from . import data, full_gnn_report
 from .distributions import settlement_bins
 from .extended_metrics import block_indices, interval
@@ -532,12 +533,13 @@ def predict_tree(frame, x, saved, settings, *, floor=None):
     point = saved["model"].predict(x) + anchor(x, saved["keys"], saved["default"])
     model = saved["scale_model"]
     scale = np.exp(model.predict(x)).clip(.25, 12) if model is not None else np.ones(len(x))
-    no_floor = frame.assign(observed_extreme=np.nan)
+    no_floor = frame.assign(observed_extreme=np.nan, **{HIGH_COLUMNS[1]: np.nan})
     values = np.stack(list(apply_residual_samples(no_floor, np.zeros(len(x)), settings, saved["fitted"]).values()))
     values = point[:, None] + scale[:, None] * values
     if saved["floor"]:
-        obs = frame.observed_extreme.to_numpy() if floor is None else floor
-        values = np.maximum(values, np.where(np.isfinite(obs), obs - settings["measurement_slack_f"], -np.inf)[:, None])
+        slack = settings["measurement_slack_f"]
+        obs = floor_argument(frame, "max", slack) if floor is None else floor
+        values = np.maximum(values, np.where(np.isfinite(obs), obs - slack, -np.inf)[:, None])
     return draws_to_mass(values, settings)
 
 
@@ -805,7 +807,8 @@ def tree_diagnostics(frame, matrix, meta, trees, specs, settings, cohort, output
                                            x_train if method.startswith("Conditional") else None)
                 changed = x_test.copy()
                 changed.loc[:, columns] = x_test.iloc[donor][columns].to_numpy()
-                floor = test.observed_extreme.iloc[donor].to_numpy() if group == "Temperature" else None
+                floor = (floor_argument(test.iloc[donor], "max", settings["measurement_slack_f"])
+                         if group == "Temperature" else None)
                 mass = predict_tree(test, changed, checkpoint, settings, floor=floor)
                 effect += (score(test, mass, settings).crps - clean_crps) / 5
             permutation.append(dict(cohort=cohort, method=method, variable=group,

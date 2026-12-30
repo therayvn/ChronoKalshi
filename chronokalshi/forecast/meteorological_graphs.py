@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 
 from ..store import atomic
+from ..temperature import floor_argument
 from .full_gnn import FullGNN, _moments, _normalize, _stats, settlement_mass, training_ids
 from .full_gnn_nwp import HOUR, clock_features
 from .gnn_explainability import AUX
@@ -69,7 +70,8 @@ def mean_max_block(values, axis):
     return mean, np.where(count, peak, np.nan)
 
 
-def graph_inputs(frame, raw, obs_labels, paths, schema_fields, meta, design, train, model, *, nwp_spatial, keep="all"):
+def graph_inputs(frame, raw, obs_labels, paths, schema_fields, meta, design, train, model, *, nwp_spatial, keep="all",
+                 measurement_slack_f=0.):
     observed = [i for i, (_, variable) in enumerate(obs_labels)
                 if variable in design.obs and (keep == "all" or variable != "spatial")]
     # Graph masking is established prior to every fit. The temperatures and coverage
@@ -83,7 +85,7 @@ def graph_inputs(frame, raw, obs_labels, paths, schema_fields, meta, design, tra
         h = h.copy()
         h[:, :, :1] = np.nan
     aux = frame[list(AUX)].to_numpy(dtype="float32")
-    floor = frame.observed_extreme.to_numpy()
+    floor = floor_argument(frame, "max", measurement_slack_f)
     if "temperature" not in design.obs or keep == "neighbors":
         aux[:, -1] = np.nan
         floor = np.full(len(frame), np.nan)
@@ -357,7 +359,8 @@ def fit_graphs(frame, geo, edges, paths, fields, meta, specs, cohort, output, se
                     validation_mass[name] = validation_mass[fitted[key]]
                 continue
             inputs, attrs = graph_inputs(frame, raw, labels, paths, fields, meta, design, train, kind,
-                                         nwp_spatial="spatial" in design.nwp, keep=keep)
+                                         nwp_spatial="spatial" in design.nwp, keep=keep,
+                                         measurement_slack_f=settings["measurement_slack_f"])
             use_val = kind == "Static GNN" and name in tuple("ABCDEFGH")
             mass, model, center, scale, cost = fit_graph(frame, settings, inputs, attrs, geometry, kind, graph,
                                                         validation_predictions=use_val)

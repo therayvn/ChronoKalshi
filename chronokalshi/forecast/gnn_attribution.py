@@ -8,6 +8,7 @@ import pandas as pd
 import torch
 
 from ..store import atomic
+from ..temperature import floor_argument
 from .data import NODE
 from .extended import cached
 from .gnn_ablation import NWP_GROUPS, OBS_GROUPS
@@ -218,7 +219,8 @@ def integrated_gradients(model, saved, batch, rows, settings, steps=12):
     for pos in chunks(len(rows), batch=128):
         selected = rows.iloc[pos]
         truth = torch.tensor(selected.actual.to_numpy(dtype="float32"))[:, None]
-        bound = torch.tensor(selected.observed_extreme.to_numpy(dtype="float32"))[:, None]
+        observed = floor_argument(selected, settings["target"], settings["measurement_slack_f"])
+        bound = torch.tensor(observed, dtype=torch.float32)[:, None]
         is_max = settings["target"] == "max"
         bound = bound + (-1 if is_max else 1) * settings["measurement_slack_f"]
         history, aux, future, state = (x[pos] for x in batch)

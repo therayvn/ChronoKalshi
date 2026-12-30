@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
+from ..temperature import floor_argument
 from ..store import atomic
 from .data import NODE
 from .full_gnn import settlement_mass
@@ -60,7 +61,7 @@ def refit(output, inputs, held, settings, done):
             normals = with_normal(inputs.frame, inputs).assign(month=lambda table: table.day.str[5:7])
             checkpoint["normals"] = normals.groupby("month").climate_normal.first().to_dict()
         atomic(path, lambda temp: torch.save(checkpoint, temp))
-        observed = inputs.frame.observed_extreme.to_numpy()[ids]
+        observed = floor_argument(inputs.frame, settings["target"], settings["measurement_slack_f"])[ids]
         _, mass = settlement_mass(result["quantiles"], observed, settings)
         save_mass(output, name, inputs.frame, ids, mass, result["metadata"] | {
             "family": "gnn", "artifact": str(path), "source": "ifs_hres_single_runs", "design": asdict(variant)})
@@ -132,7 +133,7 @@ def replay_archived(lake, output, frame, held, geo, settings, done):
             continue
         started = perf_counter()
         quantiles = controlled_quantiles(saved, inputs, ids)
-        _, mass = settlement_mass(quantiles, frame.observed_extreme.to_numpy()[ids], settings)
+        _, mass = settlement_mass(quantiles, floor_argument(frame, settings["target"], settings["measurement_slack_f"])[ids], settings)
         save_mass(output, name, frame, ids, mass, {"family": "observation", "artifact": str(path),
                                                    "batch_seconds": perf_counter() - started, "train_seconds": 0.,
                                                    "source": "reused_checkpoint"})

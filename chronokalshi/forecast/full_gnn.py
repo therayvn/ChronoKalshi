@@ -10,6 +10,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from ..temperature import floor_argument
 from ..store import atomic
 from .data import NODE
 from .distributions import constrain, quantile_samples, settlement_bins
@@ -371,7 +372,7 @@ def fit(name, inputs, geo, edges, train, validation, held, settings, output, con
             val = []
             for ids in inputs.batches(val_ids, config["batch_size"]):
                 q = model(*features.batch(ids))
-                observed = inputs.frame.observed_extreme.to_numpy()[ids] if with_obs else np.full(len(ids), np.nan)
+                observed = floor_argument(inputs.frame, settings["target"], settings["measurement_slack_f"])[ids] if with_obs else np.full(len(ids), np.nan)
                 _, mass = settlement_mass(q.numpy() * scale + center, observed, settings)
                 threshold = np.arange(settings["outcome_min"] - 1, settings["outcome_max"] + 1)
                 val.append(((mass.cumsum(axis=1)[:, :-1] - (actual[ids, None] <= threshold)) ** 2).sum(axis=1))
@@ -421,7 +422,7 @@ def predict(model, features, saved, ids, *, batch_size=128, trace=False):
                     traces.setdefault(key, []).append(value.numpy())
         q.append(result.numpy() * saved["scale"] + saved["center"])
     quantiles = np.concatenate(q)
-    observed = features.inputs.frame.observed_extreme.to_numpy()[ids]
+    observed = floor_argument(features.inputs.frame, settings["target"], settings["measurement_slack_f"])[ids]
     if not model.with_observations:
         observed = np.full(len(ids), np.nan)
     draws, mass = settlement_mass(quantiles, observed, saved["settings"])

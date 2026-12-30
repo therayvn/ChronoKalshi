@@ -207,6 +207,7 @@ def evaluate(root, output, frame, audit, support, buckets, weather, market_bucke
     base_p = market_buckets[KALSHI][i]
     weather_p = buckets.aggregate(weather[pmf.PMF][use], use)
     rows = frame.iloc[use][[*KEY, "hour", "weather_regime", "observed_extreme",
+                            *[name for name in frame if name.startswith("running_high_")],
                             "KNYC__temp_f", "initialization_time_utc", "available_time_utc"]].reset_index(drop=True)
     rows = rows.assign(actual=support[official[use]], winner_index=winner[use], n_contracts=buckets.count[use],
                        observed_atom=np.where(atom[use] >= 0, support[atom[use]], np.nan),

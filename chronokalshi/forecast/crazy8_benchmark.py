@@ -11,6 +11,7 @@ import torch
 from ..features import CONTEXT_COLUMNS, OBS_COLUMNS, exact_observations, read_observations, station_reports
 from ..ifs_archive import archive_paths
 from ..nbm.nwp import read_temperatures
+from ..temperature import HIGH_COLUMNS, running_high
 from .boosted_gnn import SMOOTH, STATIC, XGB, Encoder, benchmark_mass
 from .boosted_gnn_run import DEFAULT_BENCHMARK, archive_mass
 from .clock_blend import CRAZY8
@@ -94,7 +95,8 @@ def replay_audit(lake, rows, mass, settings):
     static = Encoder(lake / "forecast/extended_probabilistic_max/models/stgnn_static.pt", settings)
     audit = []
     for row in selected.loc[selected.day.eq(dates[len(dates) // 2])].itertuples():
-        frame, _, _ = point_in_time(lake, row.day, row.issue_at, settings, hindcast=False)
+        replay = settings | {"legacy_running_high": HIGH_COLUMNS[0] not in rows}
+        frame, _, _ = point_in_time(lake, row.day, row.issue_at, replay, hindcast=False)
         forecasts = benchmark_mass(frame, xgb, static, settings)
         if (frame.initialization_time_utc.iat[0] != row.initialization_time_utc
                 or frame.available_time_utc.iat[0] != row.available_time_utc
@@ -110,17 +112,7 @@ def replay_audit(lake, rows, mass, settings):
 
 
 def civil_running_high(reports, rows):
-    data = reports.dropna(subset=["temp_f"]).copy()
-    data["day"] = data.observed_at.dt.tz_convert(EASTERN).dt.strftime("%Y-%m-%d")
-    data = data.sort_values("available_at")
-    high = np.full(len(rows), np.nan)
-    for day, available in data.groupby("day", sort=False):
-        ids = rows.index[rows.day.eq(day)]
-        pos = np.searchsorted(pd.DatetimeIndex(available.available_at).as_unit("ns").asi8,
-                              pd.DatetimeIndex(rows.loc[ids, "observation_cutoff_utc"]).as_unit("ns").asi8,
-                              side="right") - 1
-        high[ids] = np.where(pos >= 0, np.maximum.accumulate(available.temp_f.to_numpy())[pos.clip(0)], np.nan)
-    return high
+    return running_high(reports, rows, cutoff="observation_cutoff_utc", day_timezone=EASTERN)[HIGH_COLUMNS[0]].to_numpy()
 
 
 def observation_diagnostics(lake, rows):
@@ -128,7 +120,10 @@ def observation_diagnostics(lake, rows):
     weather = read_observations(lake, ["KNYC"], min(rows.start_at.min(), civil_start.min()),
                                max(rows.end_at.max(), civil_end.max()), [*OBS_COLUMNS, *CONTEXT_COLUMNS])
     reports = station_reports(weather, "KNYC")
-    recomputed = running_extremes(reports, rows.assign(issue_at=rows.observation_cutoff_utc), "max")
+    if HIGH_COLUMNS[0] in rows:
+        recomputed = running_high(reports, rows, cutoff="observation_cutoff_utc")[HIGH_COLUMNS[0]]
+    else:
+        recomputed = running_extremes(reports, rows.assign(issue_at=rows.observation_cutoff_utc), "max")
     mismatch = int((~np.isclose(recomputed, rows.observed_extreme, equal_nan=True)).sum())
     measurements = exact_observations(weather, "KNYC", research_event_time=True)
     return measurements, civil_running_high(reports, rows), {

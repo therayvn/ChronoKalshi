@@ -12,6 +12,7 @@ from ..features import (CONTEXT_COLUMNS, MINUTE_SOURCES, causal_report_samples,
                         exact_observations, read_files, read_observations,
                         solar_elevation, station_reports, weather_day)
 from ..store import atomic, months, utc
+from ..temperature import HIGH_COLUMNS, running_high
 
 EASTERN = "America/New_York"
 CLIMATE_DAY = pd.Timedelta(days=1)
@@ -232,7 +233,9 @@ def match_climate_samples(samples, valid, tolerance=pd.Timedelta(minutes=10)):
                     samples.to_numpy()[neighbors[rows, chosen]], np.nan).astype("float32")
 
 
-def observation_cache_version(settings, *, version=6):
+def observation_cache_version(settings, *, version=7):
+    if settings.get("legacy_running_high"):
+        version = 6
     keys = ("issue_minutes", "context_minutes", "context_steps", "trajectory_minutes")
     base = f"obs{version}_" + "_".join(str(settings[key]) for key in keys)
     delay = settings.get("station_feed_delay_minutes")
@@ -290,8 +293,12 @@ def _observation_month(root, cache, stations, settings, interval, *, cutoff=None
             matched = match_climate_samples(exact, valid).reshape(len(days), -1)
             verified.append(matched)
         if station.station == "KNYC":
-            for extreme in ("max", "min"):
-                cohort[f"observed_{extreme}"] = running_extremes(reports, cohort, extreme)
+            if settings.get("legacy_running_high"):
+                cohort["observed_max"] = running_extremes(reports, cohort, "max")
+            else:
+                cohort = cohort.join(running_high(reports, cohort))
+                cohort["observed_max"] = cohort[HIGH_COLUMNS[0]]
+            cohort["observed_min"] = running_extremes(reports, cohort, "min")
             cohort["solar_elevation"] = solar_elevation(issues, station.latitude, station.longitude)
             if cutoff is None:
                 retrospective = series.reindex(valid)

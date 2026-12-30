@@ -195,7 +195,7 @@ def weather_month(root, start, end, settings, geo, edges, provider, *, midnight_
         keep = ((frame.hour >= -12) & (frame.hour <= 24) & (local.minute == 0)).to_numpy()
     predictors = feature_sets(frame, list(geo.station))["residual"]
     diagnostics = frame.loc[~frame.day.duplicated(), ["day", "start_at", "retro_temp_f", "retro_pressure_hpa"]]
-    keys = [*KEY, "start_at", "end_at", "checkpoint", "observation_cutoff_utc", "weather_regime"]
+    keys = [*KEY, "start_at", "end_at", "checkpoint", "observation_cutoff_utc", "weather_regime", *data.HIGH_COLUMNS]
     nwp_audit = ["initialization_time_utc", "available_time_utc", "availability_basis", "cycle", "first_forward_lead_hours"]
     cols = list(dict.fromkeys(keys + MARKET_WEATHER + predictors + nwp_audit))
     trimmed = frame.reindex(columns=cols).loc[keep].copy()

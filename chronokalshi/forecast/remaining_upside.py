@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ..temperature import HIGH_COLUMNS, floor_argument
 from .distributions import quantile_samples, settlement_bins
 
 OBJECTIVES = ("direct", "residual", "latest", "high")
@@ -32,9 +33,19 @@ def targets(frame, objective, sources=()):
 def reconstruct(draws, frame, objective, sources=(), *, positive=False):
     """Add the anchor and enforce the physical floor before settlement rounding."""
     high = frame.observed_extreme.to_numpy(dtype=float)
-    floor = np.nextafter(high, np.inf) if positive else high
+    floor = np.nextafter(high, np.inf) if positive else floor_argument(frame, "max")
     daily_high = np.asarray(draws) + offsets(frame, objective, sources)[:, None]
     return np.where(np.isfinite(floor[:, None]), np.maximum(daily_high, floor[:, None]), daily_high)
+
+
+def integrate_high_uncertainty(draws, frame):
+    """Mix PMFs across compatible integer station highs with equal prior weights."""
+    low = frame[HIGH_COLUMNS[1]].to_numpy(dtype=float)
+    high = frame[HIGH_COLUMNS[2]].to_numpy(dtype=float)
+    # Verified Celsius reports span at most two Fahrenheit integers.
+    if ((high - low) > 1).any():
+        raise ValueError("Expected an ASOS integer range of at most one degree Fahrenheit")
+    return np.concatenate([np.fmax(draws, low[:, None]), np.fmax(draws, high[:, None])], axis=1)
 
 
 @dataclass(frozen=True)
@@ -48,12 +59,13 @@ class Forecast:
         return cls(values, np.full(values.shape, 1 / values.shape[1]))
 
     @classmethod
-    def hurdle(cls, conditional, high, p_exceed):
+    def hurdle(cls, conditional, high, p_exceed, nonexceed=None):
         conditional = np.sort(conditional, axis=1)
-        draws = np.column_stack([high, conditional])
+        nonexceed = high[:, None] if nonexceed is None else np.sort(nonexceed, axis=1)
+        draws = np.column_stack([nonexceed, conditional])
         if not (conditional > high[:, None]).all():
             raise ValueError("Hurdle conditional draws must exceed the observed high")
-        weights = np.column_stack([1 - p_exceed, np.broadcast_to(
+        weights = np.column_stack([np.broadcast_to((1 - p_exceed[:, None]) / nonexceed.shape[1], nonexceed.shape), np.broadcast_to(
             p_exceed[:, None] / conditional.shape[1], conditional.shape)])
         return cls(draws, weights)
 
@@ -69,8 +81,14 @@ class Forecast:
 
 
 def from_quantiles(q, rows, objective, sources, settings):
-    return Forecast.uniform(reconstruct(quantile_samples(q, settings["quantiles"], settings["samples"]),
-                                        rows, objective, sources))
+    draws = reconstruct(quantile_samples(q, settings["quantiles"], settings["samples"]), rows, objective, sources)
+    return Forecast.uniform(with_uncertainty(draws, rows, settings))
+
+
+def with_uncertainty(draws, rows, settings):
+    if settings.get("integrate_running_high_uncertainty") and HIGH_COLUMNS[2] in rows:
+        return integrate_high_uncertainty(draws, rows)
+    return draws
 
 
 def settlement_bucket_probabilities(mass, outcomes, lower, upper):

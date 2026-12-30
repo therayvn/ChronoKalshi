@@ -16,6 +16,7 @@ import torch
 
 from ..ifs_archive import MODEL
 from ..store import atomic
+from ..temperature import HIGH_COLUMNS
 from . import boosted_gnn as hybrid
 from .blending import day_weights
 from .extended_metrics import KEY
@@ -48,7 +49,9 @@ def inputs(lake, benchmark, settings):
     meta, _ = issue_features(frame, provider)
     frame = pd.concat([frame, meta], axis=1)
     fields = [*KEY, "actual", "label_at", "split", "validation_role", "observation_cutoff_utc",
-              "initialization_time_utc", "available_time_utc", "availability_basis", "observed_extreme"]
+              "initialization_time_utc", "available_time_utc", "availability_basis"]
+    if HIGH_COLUMNS[0] in archived:
+        fields += ["observed_extreme", *HIGH_COLUMNS]
     pd.testing.assert_frame_equal(frame[fields], archived[fields], check_dtype=False)
     validate_schedule(frame)
     return frame, geo, edges, provider

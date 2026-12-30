@@ -9,6 +9,7 @@ from plotly.subplots import make_subplots
 from sklearn.decomposition import PCA
 import torch
 
+from ..temperature import floor_argument
 from . import stitched
 from .extended_metrics import KEY, block_indices, paired
 from .full_gnn import load, settlement_mass
@@ -241,7 +242,7 @@ def interventions(inputs, trows, model, features, saved, settings, config):
 
     def loss(q, sub):
         actual = sub.actual.to_numpy()
-        _, mass = settlement_mass(q.numpy() * saved["scale"] + saved["center"], sub.observed_extreme, settings)
+        _, mass = settlement_mass(q.numpy() * saved["scale"] + saved["center"], floor_argument(sub, settings["target"], settings["measurement_slack_f"]), settings)
         grid = support(settings)
         cdf = mass.cumsum(axis=1)
         values = ((cdf[:, :-1] - (actual[:, None] <= grid[:-1])) ** 2).sum(axis=1)

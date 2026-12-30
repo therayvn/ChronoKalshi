@@ -26,6 +26,9 @@ from .deterministic_run import (
 )
 from .extended_metrics import KEY
 from .gnn_explainability import signature
+from ..temperature import HIGH_COLUMNS, floor_argument, running_high
+from ..features import read_observations
+from .data import forecast_station_reports
 from .ifs_run import station_registry
 from .remaining_upside import OBJECTIVES, UPSIDE, calibrate, fit_calibration, targets
 from .remaining_upside_features import forward_features, historical_warming, observation_features, tree_columns
@@ -66,7 +69,7 @@ def calendar(lake, frame, settings):
                               split=split, ready=usable, eligible_rows=int(mask.sum()), days=days,
                               minimum_days=minimum, first_day=rows.day.min(), last_day=rows.day.max(),
                               below_observed=int(rows.actual.lt(rows.observed_extreme).sum()),
-                              below_settlement_floor=int(rows.actual.lt(np.floor(rows.observed_extreme + .5)).sum())))
+                              below_settlement_floor=int(rows.actual.lt(np.floor(floor_argument(rows, "max") + .5)).sum())))
     return cohorts, pd.DataFrame(audit)
 
 
@@ -89,7 +92,8 @@ def source_runs(lake, benchmark, frame, definitions, settings, sources):
 
 
 def write_targets(output, frame):
-    columns = [*KEY, "split", "observation_cutoff_utc", "label_at", "actual", "KNYC__temp_f", "observed_extreme"]
+    columns = [*KEY, "split", "observation_cutoff_utc", "label_at", "actual", "KNYC__temp_f", "observed_extreme",
+               *(column for column in HIGH_COLUMNS if column in frame)]
     table = frame[columns].assign(target_latest_f=targets(frame, "latest"), target_high_f=targets(frame, "high"))
     write(output, "targets", table)
 
@@ -107,6 +111,12 @@ def prepare(lake, benchmark, output, definitions, settings):
     anchors = pd.read_parquet(benchmark / "prepared.parquet", columns=[*KEY, "KNYC__temp_f"])
     pd.testing.assert_frame_equal(schedule[KEY], anchors[KEY])
     schedule["KNYC__temp_f"] = anchors["KNYC__temp_f"]
+    if HIGH_COLUMNS[0] not in schedule:
+        first = schedule.start_at.min() - pd.Timedelta(minutes=4)
+        raw = read_observations(lake, ["KNYC"], first, schedule.end_at.max(), ["temp_f"])
+        schedule = schedule.join(running_high(forecast_station_reports(raw, "KNYC", settings), schedule,
+                                              cutoff="observation_cutoff_utc"))
+        schedule["observed_extreme"] = schedule[HIGH_COLUMNS[0]]
     cohorts, audit = calendar(lake, schedule, settings)
     write(output, "coverage", audit)
     if not cohorts:
@@ -120,6 +130,9 @@ def prepare(lake, benchmark, output, definitions, settings):
     LOG.info("Preparing additional warming features for %d matched issues", keep.sum())
     frame = pd.read_parquet(benchmark / "prepared.parquet").loc[keep].copy().reset_index(drop=True)
     pd.testing.assert_frame_equal(schedule.loc[keep, KEY].reset_index(drop=True), frame[KEY])
+    for column in ("observed_extreme", *HIGH_COLUMNS):
+        frame[column] = schedule.loc[keep, column].reset_index(drop=True)
+    frame["observed_max"] = frame.observed_extreme
     for label, mask in cohorts.items():
         frame[f"use_{slug(label)}"] = mask[keep]
     obs, diagnostics = observation_features(lake, frame, geo, settings)
@@ -167,8 +180,8 @@ def already_saved(output, name):
 
 def publish(output, name, forecast, rows, settings, metadata):
     high = rows.observed_extreme.to_numpy()
-    if (forecast.draws < high[:, None]).any():
-        raise ValueError("Reconstruction assigned temperature below the observed high")
+    if (forecast.draws < floor_argument(rows, "max")[:, None]).any():
+        raise ValueError("Reconstruction assigned temperature below the precision-aware floor")
     save_prediction(output, name, rows, forecast.mass(settings), forecast.exceed(high), metadata)
 
 
@@ -281,19 +294,25 @@ def blend(output, label, rows):
                              blend_hours_et=[SMOOTH.start, SMOOTH.end], components=[left, right]))
 
 
-def run(lake, root, benchmark, phase, configurations, methods, families, *, resume=False):
+def run(lake, root, benchmark, phase, configurations, methods, families, *, resume=False,
+        integrate_running_high_uncertainty=False):
     manifest = json.loads((benchmark / "configuration.json").read_text(encoding="utf-8"))
     definitions, settings = manifest["definitions"], manifest["settings"]
+    if integrate_running_high_uncertainty:
+        settings["integrate_running_high_uncertainty"] = True
     root.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(settings["threads"])
     files = [benchmark / f"{name}.parquet" for name in ("prepared", "schedule")]
     files += [lake / DEFAULT_BENCHMARK / "schedule.parquet", *observation_files(lake, settings)]
     code = sorted(Path(__file__).parent.glob("remaining_upside*.py"))
-    stamp = signature(files + [path for path in code if path.stem != "remaining_upside_evaluation"])
+    stamp = signature(files + [Path(__file__).parents[1] / "temperature.py"]
+                      + [path for path in code if path.stem != "remaining_upside_evaluation"])
     run_id = hashlib.sha256(repr((benchmark.resolve(), manifest, stamp)).encode()).hexdigest()[:16]
-    output = read_pointer(root) if resume or phase == "report" else root / "runs" / run_id
-    if resume or phase == "report":
+    output = read_pointer(root) if phase == "report" else root / "runs" / run_id
+    if (resume and (output / "configuration.json").is_file()) or phase == "report":
         existing = json.loads((output / "configuration.json").read_text(encoding="utf-8"))
+        if phase == "report" and existing["settings"].get("integrate_running_high_uncertainty"):
+            settings["integrate_running_high_uncertainty"] = True
         if existing != manifest | {"benchmark": str(benchmark.resolve())}:
             raise ValueError("The existing run was prepared from a different deterministic snapshot")
     output.mkdir(parents=True, exist_ok=True)
@@ -338,7 +357,9 @@ def main(argv=None):
     parser.add_argument("--configuration", action="append", choices=tuple(PRIMARY))
     parser.add_argument("--method", action="append", choices=trees.METHODS)
     parser.add_argument("--family", action="append", choices=(*trees.ENGINES, *GRAPH))
-    parser.add_argument("--resume", action="store_true", help="Resume the latest run for the same benchmark snapshot")
+    parser.add_argument("--resume", action="store_true", help="Resume the run for these inputs and settings")
+    parser.add_argument("--integrate-running-high-uncertainty", action="store_true",
+                        help="Mix compatible ASOS highs in quantile and continuous tree forecasts")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = args.output or args.lake / DEFAULT_OUTPUT
@@ -349,7 +370,8 @@ def main(argv=None):
                      "--station-feed-delay-minutes 2, or pass --benchmark explicitly")
     benchmark = args.benchmark or read_pointer(args.lake / DETERMINISTIC, STATION_FEED_POINTER)
     result = run(args.lake, root, benchmark, args.phase, args.configuration or tuple(PRIMARY),
-                 args.method or trees.METHODS, args.family or (*trees.ENGINES, *GRAPH), resume=args.resume)
+                 args.method or trees.METHODS, args.family or (*trees.ENGINES, *GRAPH), resume=args.resume,
+                 integrate_running_high_uncertainty=args.integrate_running_high_uncertainty)
     print(result.resolve())
 
 

@@ -10,6 +10,7 @@ from scipy.special import expit, logit
 import torch
 from xgboost import Booster, DMatrix, XGBRegressor
 
+from ..temperature import floor_argument
 from .clock_blend import CRAZY8, LEGACY_CRAZY8, SmoothClockBlend, pool_pair
 from .distributions import constrain
 from .extended_metrics import KEY, clock_slot
@@ -108,7 +109,7 @@ class Encoder:
 def physical_quantiles(q, frame, settings):
     if not np.isfinite(q).all():
         raise ValueError("Nonfinite hybrid quantile")
-    return constrain(np.sort(q, axis=1), frame.observed_extreme.to_numpy(),
+    return constrain(np.sort(q, axis=1), floor_argument(frame, settings["target"], settings["measurement_slack_f"]),
                      settings["target"], settings["measurement_slack_f"])
 
 
@@ -207,7 +208,7 @@ def make_forecast(frame, q, update, weight, settings, *, direct=False):
     weight = np.broadcast_to(weight, (len(frame),))
     moved = update if direct else q + weight[:, None] * update
     quantiles = physical_quantiles(moved, frame, settings)
-    _, pmf = settlement_mass(quantiles, frame.observed_extreme.to_numpy(), settings)
+    _, pmf = settlement_mass(quantiles, floor_argument(frame, settings["target"], settings["measurement_slack_f"]), settings)
     return Forecast(quantiles, pmf, weight, quantiles - q)
 
 
@@ -283,7 +284,7 @@ def benchmark_mass(frame, xgb_checkpoint, static_encoder, settings):
     for i, draws in samples.items():
         xgb[i] = sample_mass(draws, settings)
     _, gnn = settlement_mass(predict_neural_batch(static_encoder.saved, frame, settings, model=static_encoder.model),
-                             frame.observed_extreme.to_numpy(), settings)
+                             floor_argument(frame, settings["target"], settings["measurement_slack_f"]), settings)
     return {XGB: xgb, STATIC: gnn, BLEND: pool_pair(xgb, gnn, SMOOTH.gnn_weight(clock_slot(frame)))}
 
 

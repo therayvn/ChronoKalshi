@@ -5,6 +5,7 @@ import logging
 
 import numpy as np
 import pandas as pd
+from ..temperature import HIGH_COLUMNS, floor_argument
 import pyarrow.parquet as pq
 
 from ..store import atomic
@@ -298,7 +299,7 @@ def report(lake, output, settings):
     if not prepared.is_file() or not paths:
         LOG.info("No trained forecasts are available for evaluation")
         return
-    columns = [*KEY, *GROUPS[:-2], "split", "actual", "observed_extreme", "KNYC__temp_f", "disagreement_f",
+    columns = [*KEY, *GROUPS[:-2], "split", "actual", "observed_extreme", "KNYC__temp_f", "disagreement_f", *HIGH_COLUMNS,
                *(f"use_{key.lower()}" for key in PRIMARY), *(f"raw_{source}" for source in PRIMARY["Trio"])]
     schema = pq.read_schema(prepared).names
     frame = pd.read_parquet(prepared, columns=[key for key in columns if key in schema],
@@ -306,7 +307,7 @@ def report(lake, output, settings):
     frame["disagreement"] = pd.cut(frame.disagreement_f, [-np.inf, 2, 4, 6, np.inf],
                                     labels=["<2 F", "2–4 F", "4–6 F", "6+ F"]).astype("string").fillna("unknown")
     frame["pit_fraction"] = np.random.default_rng(settings["seed"]).random(len(frame))
-    frame["floor_group"] = np.where(frame.actual.lt(np.floor(frame.observed_extreme + .5)),
+    frame["floor_group"] = np.where(frame.actual.lt(np.floor(floor_argument(frame, "max") + .5)),
                                     "official high below floor", "official high in support")
     grid = support(settings)
     buckets, market = market_inputs(lake, frame, grid)

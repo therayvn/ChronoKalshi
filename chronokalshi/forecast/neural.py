@@ -10,6 +10,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..temperature import floor_argument
 from .data import NODE, STATIC
 from .distributions import constrain, quantile_samples
 from .models import Prediction
@@ -191,7 +192,7 @@ def neural_models(frame, products, geography, edges, train, validation, predict,
     stations = settings["station_ids"]
     shape = (-1, settings["context_steps"], len(stations), len(NODE))
     history = np.stack(frame.history.to_numpy()).reshape(shape)
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"], settings["measurement_slack_f"])
     levels = np.asarray(settings["quantiles"])
     actual = frame.actual.to_numpy(dtype=np.float32)
     common = frame[["season_sin", "season_cos", "climate_position", "solar_elevation", "observed_extreme"]].to_numpy()

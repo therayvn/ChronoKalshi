@@ -15,6 +15,7 @@ import torch
 
 from ..ifs_archive import ARCHIVE_START, MODEL, TEMP
 from ..store import atomic
+from ..temperature import HIGH_COLUMNS
 from . import data, full_gnn
 from .distributions import settlement_bins
 from .full_gnn_nwp import FIELDS, Schema
@@ -70,10 +71,11 @@ def observation_delay(frame, stations, settings):
     aligned = unique.set_index("issue_at")[upstream].reindex(requests).set_axis(frame.index)
     empty_history = np.full(settings["context_steps"] * len(stations) * len(data.NODE), np.nan, dtype="float32")
     aligned["history"] = [value if isinstance(value, np.ndarray) else empty_history for value in aligned.history]
-    same_day = frame.set_index(KEY).observed_extreme
-    aligned["observed_extreme"] = same_day.reindex(pd.MultiIndex.from_arrays([frame.day, requests])).to_numpy()
+    high_columns = ["observed_extreme", *(name for name in HIGH_COLUMNS if name in frame)]
+    same_day = frame.set_index(KEY)[high_columns].reindex(pd.MultiIndex.from_arrays([frame.day, requests]))
+    aligned[high_columns] = same_day.set_axis(frame.index)
     aligned["observation_cutoff_utc"] = requests
-    return pd.concat([frame.drop(columns=[*upstream, "observed_extreme"]), aligned], axis=1)
+    return pd.concat([frame.drop(columns=[*upstream, *high_columns]), aligned], axis=1)
 
 
 def prepare(lake, settings, schema):
@@ -173,6 +175,7 @@ def run(lake, output, settings, config, phase):
         signature_files = [*lake.glob("normalized/daily/source=nws_cli/year=*/rows.parquet"),
                            lake / "metadata/stations.parquet", lake / "metadata/edges.parquet"]
         manifest = dict(settings=settings, full_gnn=config, archive=provider.cache_key,
+                        observation_version=data.observation_cache_version(settings),
                         labels_and_geography=signature(signature_files))
         if settings_path.exists() and json.loads(settings_path.read_text()) != manifest:
             raise ValueError("Use a separate benchmark directory when archive inputs or settings change")
@@ -187,6 +190,7 @@ def run(lake, output, settings, config, phase):
         frame["validation_role"] = np.select([calibration, blend], ["early_stopping", "blend_fit"], default="")
         schedule = frame[[*KEY, "actual", "start_at", "end_at", "label_at", "split", "validation_role", "checkpoint",
                           "clock_et", "offset_et", "minutes_left", "stage", "observed_extreme", "observation_cutoff_utc",
+                          *HIGH_COLUMNS,
                           *[name for name in features if not name.startswith("nwp__")]]]
         write(output, "schedule", schedule)
         write(output, "point_in_time_audit", validate_schedule(schedule))

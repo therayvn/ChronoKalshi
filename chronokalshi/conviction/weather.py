@@ -8,6 +8,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from .. import ifs_archive
+from ..temperature import HIGH_COLUMNS, TEMPERATURE_COLUMNS, running_high
 from . import EASTERN
 
 OBS = ("temp_f", "dewpoint_f", "rh_pct", "wind_kt", "wind_from_deg", "gust_kt",
@@ -63,7 +64,7 @@ class WeatherLake:
     @lru_cache(maxsize=24)
     def observations(self, source, station, month):
         path = self.root / f"observations/source={source}/station={station}/month={month}/rows.parquet"
-        cols = ["observed_at", "received_at", *OBS, "skyc1", "skyc2", "skyc3", "skyc4"]
+        cols = ["observed_at", "received_at", "record_id", *OBS, *TEMPERATURE_COLUMNS, "skyc1", "skyc2", "skyc3", "skyc4"]
         rows = read([path] if path.exists() else [], cols)
         rows["observed_at"] = time(rows.observed_at)
         delay = self.config["metar_delay_minutes" if source == "iem_metar" else "observation_delay_minutes"]
@@ -111,6 +112,8 @@ class WeatherLake:
     def observation_features(self, grid, start, stop):
         months = {str(t)[:7] for t in (start - pd.Timedelta(hours=4), start, stop)}
         values = {}
+        central = []
+        cutoffs = pd.DataFrame({"issue_at": grid, "day": start.tz_convert(EASTERN).strftime("%Y-%m-%d")}, index=grid)
         for station in self.config["stations"]:
             for source in ("iem_minute", "iem_metar", "noaa_asos_minute"):
                 blocks = [self.observations(source, station, m) for m in sorted(months)]
@@ -131,16 +134,17 @@ class WeatherLake:
                 for key in fields:
                     values[f"{prefix}_{key}"] = np.where(age <= max_age, current[key], np.nan)
                 if station == "KNYC" and "temp_f" in fields:
-                    daily = rows.loc[rows.observed_at.ge(start) & rows.temp_f.notna()].copy()
-                    if not daily.empty:
-                        daily = daily.sort_values("available_at", kind="stable")
-                        daily["max_so_far"] = daily.temp_f.cummax()
-                        values[f"{prefix}_max_so_far"] = asof(grid, daily, ["max_so_far"]).max_so_far.to_numpy()
+                    daily = rows.assign(source=source, priority=int(source == "iem_minute"))
+                    central.append(daily)
+                    high = running_high(daily, cutoffs)
+                    values[f"{prefix}_max_so_far"] = high[HIGH_COLUMNS[0]]
                     for minutes in (15, 30, 60, 120):
                         previous = asof(grid - pd.Timedelta(minutes=minutes), latest, ["observed_at", "temp_f"])
                         fresh = (previous.decision_at - previous.observed_at).dt.total_seconds() <= max_age * 60
                         values[f"{prefix}_trend_{minutes}"] = values[f"{prefix}_temp_f"] - previous.temp_f.where(fresh).to_numpy()
         out = pd.DataFrame(values, index=grid)
+        if central:
+            out = out.join(running_high(pd.concat(central), cutoffs))
         for station in self.config["stations"]:
             if station == "KNYC":
                 continue

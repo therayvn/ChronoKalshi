@@ -7,6 +7,7 @@ import pandas as pd
 
 from ..features import exact_observations, read_observations, solar_elevation, weather_day
 from ..ifs_archive import TEMP
+from ..temperature import HIGH_COLUMNS
 from .data import forecast_station_reports, match_climate_samples
 from .deterministic_features import day_summary, mean
 from .full_gnn_nwp import HOUR
@@ -87,7 +88,10 @@ def observation_features(lake, frame, geography, settings):
             if station == "KNYC":
                 same = np.isclose(high, frame.observed_extreme, equal_nan=True)
                 high = frame.observed_extreme.to_numpy()
-                age = np.where(same, age, np.nan)
+                if HIGH_COLUMNS[-1] in frame:
+                    age = (frame.observation_cutoff_utc - frame[HIGH_COLUMNS[-1]]) / HOUR
+                else:
+                    age = np.where(same, age, np.nan)
             out[f"{station}__daily_high"] = high
             out[f"{station}__hours_since_peak"] = age
             out[f"{station}__deficit"] = high - temp
@@ -120,7 +124,7 @@ def historical_warming(frame):
     result = np.full((len(frame), 3), np.nan, dtype="float32")
     records = frame.loc[frame.observed_extreme.notna() & frame.actual.notna() & frame.label_at.gt(frame.issue_at)]
     records = records.sort_values("issue_at").drop_duplicates(["day", "minutes_left"])
-    records = records.assign(upside=(records.actual - records.observed_extreme).clip(lower=0))
+    records = records.assign(upside=records.actual - records.observed_extreme)
     for fields, minimum in ((["minutes_left"], 10), (["minutes_left", "season"], 15), (["minutes_left", "season", "regime"], 25)):
         by_key = records.groupby(fields, observed=True).indices
         for key, ids in frame.groupby(fields, observed=True).indices.items():
@@ -132,7 +136,7 @@ def historical_warming(frame):
             count = published.searchsorted(issued, side="left")
             enough = count >= minimum
             span = group.upside.expanding()
-            summaries = np.column_stack([span.median(), span.quantile(.9), group.upside.eq(0).expanding().mean()])
+            summaries = np.column_stack([span.median(), span.quantile(.9), group.upside.le(0).expanding().mean()])
             result[ids[enough]] = summaries[count[enough] - 1]
     return pd.DataFrame(result, index=frame.index, columns=list(TIME_EXTRA[3:]))
 

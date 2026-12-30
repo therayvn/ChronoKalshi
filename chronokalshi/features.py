@@ -7,6 +7,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from .store import months, utc
+from .temperature import HIGH_COLUMNS, TEMPERATURE_COLUMNS, running_high
 
 OBS_COLUMNS = [
     "temp_f", "dewpoint_f", "rh_pct", "wind_kt", "wind_from_deg", "gust_kt",
@@ -33,7 +34,8 @@ def read_observations(root, stations, start, stop, variables=OBS_COLUMNS, source
     root = Path(root)
     selected_months = [f"{day:%Y-%m}" for day, _ in months(start.date().isoformat(), (stop.ceil("D")).date().isoformat())]
     results = []
-    cols = list(dict.fromkeys(["observed_at", "received_at", "record_id", *variables]))
+    temperature = TEMPERATURE_COLUMNS if "KNYC" in stations and "temp_f" in variables else ()
+    cols = list(dict.fromkeys(["observed_at", "received_at", "record_id", *variables, *temperature]))
     for source in sources:
         for station in stations:
             paths = [root / f"normalized/observations/source={source}/station={station}/month={m}/rows.parquet"
@@ -182,7 +184,12 @@ def build_station(exact, station, grid, lookbacks, max_age, minute_max_age, *, r
         features["minutes_to_climate_day_end"] = 1440 - clock.hour * 60 - clock.minute
         measurement_days = temp_measured.dt.tz_convert("Etc/GMT+5").dt.strftime("%Y-%m-%d")
         eligible = samples["temp_f"].where(measurement_days.eq(day))
-        features["running_max_f"] = eligible.groupby(day).cummax().groupby(day).ffill()
+        if reports is None:
+            features["running_max_f"] = eligible.groupby(day).cummax().groupby(day).ffill()
+        else:
+            highs = running_high(reports, pd.DataFrame({"day": day, "issue_at": grid}, index=grid))
+            features.update({column: highs[column] for column in HIGH_COLUMNS})
+            features["running_max_f"] = highs[HIGH_COLUMNS[0]]
     result = pd.DataFrame(features, index=grid)
     result.index.name = "timestamp"
     result["station"] = station.station

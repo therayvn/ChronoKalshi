@@ -17,6 +17,7 @@ from .ifs_features import IFSRuns, issue_features
 from .inference import predict_neural_batch
 from .models import apply_residual_samples
 from .distributions import constrain, quantile_samples, settlement_bins
+from ..temperature import HIGH_COLUMNS, floor_argument
 
 
 def point_in_time(lake, day, issue, settings, *, hindcast=False):
@@ -39,6 +40,8 @@ def point_in_time(lake, day, issue, settings, *, hindcast=False):
     station_fields = [name for name in weather if name.partition("__")[0] in settings["station_ids"]]
     row = pd.concat([row.reset_index(drop=True), weather[[*station_fields, "history"]]], axis=1)
     row["observed_extreme"] = weather.observed_extreme if weather_day == day else np.nan
+    if HIGH_COLUMNS[0] in weather:
+        row[list(HIGH_COLUMNS)] = weather[list(HIGH_COLUMNS)] if weather_day == day else np.nan
     row["observation_cutoff_utc"] = cutoff
     center = geo.set_index("station").loc["KNYC"]
     row["solar_elevation"] = data.solar_elevation(pd.DatetimeIndex(row.issue_at), center.latitude, center.longitude)
@@ -106,7 +109,7 @@ def checkpoint_mass(run, name, frame, nodes, provider, settings):
             q = predict_neural_batch(saved, frame, settings, future=node_future(run, name, frame, nodes, provider))
         if not np.isfinite(q).all():
             raise ValueError("The model's required point-in-time inputs are unavailable")
-        return full_gnn.settlement_mass(q, frame.observed_extreme.to_numpy(), settings)[1][0]
+        return full_gnn.settlement_mass(q, floor_argument(frame, settings["target"], settings["measurement_slack_f"]), settings)[1][0]
     if tree.is_file():
         saved = load(tree)
         x = frame[saved["features"]].astype("float32")
@@ -119,7 +122,7 @@ def checkpoint_mass(run, name, frame, nodes, provider, settings):
             q = fitted[0].predict(x) if len(fitted) == 1 else np.column_stack([model.predict(x) for model in fitted])
             q = q + (frame[prior].to_numpy()[:, None] if prior else 0.)
             values = quantile_samples(q, np.asarray(saved["levels"]), settings["samples"])
-            values = constrain(values, frame.observed_extreme.to_numpy(), "max", settings["measurement_slack_f"])
+            values = constrain(values, floor_argument(frame, settings["target"], settings["measurement_slack_f"]), "max", settings["measurement_slack_f"])
             return sample_mass(values[0], settings)
         draws = apply_residual_samples(frame, point, settings, saved.get("calibration"))
         return sample_mass(draws.get(0, point), settings)

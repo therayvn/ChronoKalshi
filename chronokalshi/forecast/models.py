@@ -7,6 +7,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+from ..temperature import floor_argument
 from .distributions import constrain, empirical_pool, quantile_samples
 from .nwp import MODELS, future_grid
 
@@ -35,7 +36,7 @@ def limited(values, observed, target, slack):
 
 
 def raw_predictions(frame, products, settings, predict):
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"])
     target = settings["target"]
     valid = future_grid(frame, settings["trajectory_minutes"])
     issue = frame.issue_at.array.as_unit("ns").asi8
@@ -103,7 +104,7 @@ def apply_residual_samples(frame, prediction, settings, fitted):
         return {}
     pooled, stage, lead, conditioned = fitted
     stages = calibration_groups(frame)
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"], settings["measurement_slack_f"])
     horizons = frame.minutes_left.to_numpy() // 180
     regime = frame.available_regime.to_numpy() if "available_regime" in frame else np.full(len(frame), "")
     return {i: limited(prediction[i] + lead.get((stages[i], horizons[i]), stage.get(stages[i], pooled))
@@ -120,6 +121,7 @@ def residual_samples(frame, validation, train_predictions, prediction, settings)
 def statistical(frame, train, validation, predict, settings, label_history=None):
     actual = frame.actual.to_numpy()
     observed = frame.observed_extreme.to_numpy()
+    floor = floor_argument(frame, settings["target"], settings["measurement_slack_f"])
     temp = frame.KNYC__temp_f.to_numpy()
     count = settings["samples"]
     output = []
@@ -167,15 +169,15 @@ def statistical(frame, train, validation, predict, settings, label_history=None)
         samples["seasonal_climatology"][i] = calendar[day_number[i]]
         base = conditioned.get((phase[i], season[i]))
         if base is not None and np.isfinite(temp[i]):
-            samples["time_conditioned_climatology"][i] = limited(temp[i] + base, observed[i],
+            samples["time_conditioned_climatology"][i] = limited(temp[i] + base, floor[i],
                 settings["target"], settings["measurement_slack_f"])
         if np.isfinite(persist[i]) and phase[i] in persistence_draws:
             points[i] = persist[i]
-            samples["persistence"][i] = limited(persist[i] + persistence_draws[phase[i]], observed[i],
+            samples["persistence"][i] = limited(persist[i] + persistence_draws[phase[i]], floor[i],
                 settings["target"], settings["measurement_slack_f"])
         residual = remaining.get((checkpoint[i], season[i]))
         if residual is not None and np.isfinite(observed[i]):
-            samples["running_extreme_climatology"][i] = limited(observed[i] + residual, observed[i],
+            samples["running_extreme_climatology"][i] = limited(observed[i] + residual, floor[i],
                 settings["target"], settings["measurement_slack_f"])
         elif offset[i] < 0 or frame.minutes_left.iat[i] > 1440:
             samples["running_extreme_climatology"][i] = calendar[day_number[i]]
@@ -193,7 +195,7 @@ def statistical(frame, train, validation, predict, settings, label_history=None)
         fallback = empirical_pool(errors[usable], count)
         residuals = {p: empirical_pool(errors[usable & (phase == p)], count)
                      for p in np.unique(phase) if np.sum(usable & (phase == p)) >= 10}
-        draws = {i: limited(base[i] + residuals.get(phase[i], fallback), observed[i],
+        draws = {i: limited(base[i] + residuals.get(phase[i], fallback), floor[i],
                            settings["target"], settings["measurement_slack_f"])
                  for i in np.flatnonzero(predict & np.isfinite(base))}
         output.append(Prediction(f"bias_corrected_{model}", "statistical", "empirical", draws, predict,
@@ -236,7 +238,7 @@ def tree_models(frame, train, validation, predict, settings, directory, *, run="
         designs = list(configs) + [f"omit_{station}" for station in settings["station_ids"][1:]]
     levels = np.asarray(settings["quantiles"])
     y = frame.actual.to_numpy()
-    observed = frame.observed_extreme.to_numpy()
+    observed = floor_argument(frame, settings["target"], settings["measurement_slack_f"])
     base_field = "raw_ifs_archived_hours" if "ifs" in settings else "nwp__stitched_point"
     base = frame[base_field].to_numpy()
     has_nwp = np.isfinite(base)

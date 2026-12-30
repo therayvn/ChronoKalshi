@@ -11,10 +11,11 @@ from ..conviction.weather import local_bounds, time
 from ..mioe import HORIZONS
 from ..mioe.data import maps_for_day, forecast_rows, save, tape_for, valid_quotes
 from ..mioe.probability import coherent
+from ..temperature import HIGH_COLUMNS
 
 PARTITION = ["bucket", "ticker", "bucket_center", "bucket_low", "bucket_high",
              "bucket_lower_tail", "bucket_upper_tail"]
-WEATHER = ["wx_KNYC_minute_max_so_far", "wx_KNYC_metar_max_so_far",
+WEATHER = [HIGH_COLUMNS[0], "wx_KNYC_minute_max_so_far", "wx_KNYC_metar_max_so_far",
            "wx_KNYC_minute_temp_f", "wx_KNYC_metar_temp_f", "wx_KNYC_minute_trend_15",
            "wx_regime_heating", "wx_KNYC_metar_cloud_fraction", "nwp_disagreement"]
 NWP = ("ifs", "aifs", "hrrr", "gfs", "rrfs", "gefs")

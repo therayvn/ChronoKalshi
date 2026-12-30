@@ -8,6 +8,7 @@ import torch
 from joblib import dump, load
 from xgboost import XGBRegressor
 
+from ..temperature import floor_argument
 from ..store import atomic
 from . import full_gnn
 from .boosted_gnn import SMOOTH
@@ -112,7 +113,7 @@ def graph_importance(frame, ids, model, features, saved, settings, batch_size):
         for batch in features.inputs.batches(sample, batch_size):
             rows = frame.iloc[batch]
             original = provider.get(rows, features.hours)
-            observed = rows.observed_extreme.to_numpy()
+            observed = floor_argument(rows, settings["target"], settings["measurement_slack_f"])
 
             def crps(path):
                 q = model(*features.batch(batch, override=path)).numpy() * saved["scale"] + saved["center"]
@@ -145,7 +146,7 @@ def static_model(frame, geo, edges, train, validation, ids, settings, directory,
             raise ValueError(f"Static GNN unavailable: {result[0].details}")
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     q = predict_neural_batch(checkpoint, frame.iloc[ids], settings, future=nodes[ids])
-    _, mass = full_gnn.settlement_mass(q, frame.observed_extreme.to_numpy()[ids], settings)
+    _, mass = full_gnn.settlement_mass(q, floor_argument(frame, settings["target"], settings["measurement_slack_f"])[ids], settings)
     return mass
 
 

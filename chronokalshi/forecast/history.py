@@ -10,6 +10,7 @@ import pandas as pd
 
 from ..features import read_observations, solar_elevation, station_reports
 from ..store import utc
+from ..temperature import HIGH_COLUMNS, running_high
 from . import data
 from .evaluate import archive, evaluate
 from .models import tree_models
@@ -26,6 +27,7 @@ def long_history(root, destination, settings):
     rows = read_observations(root, ["KNYC"], start, stop, ["temp_f", "dewpoint_f"],
                              sources=("noaa_ghcnh", "iem_metar"))
     reports = station_reports(rows, "KNYC")
+    frame = frame.join(running_high(reports, frame))
     reports = reports.dropna(subset=["temp_f"]).sort_values(
         ["available_at", "observed_at", "priority", "record_id"], ascending=[True, False, False, True])
     reports = reports.drop_duplicates("available_at")
@@ -45,7 +47,8 @@ def long_history(root, destination, settings):
             continue
         frame[f"KNYC__temp_change_{minutes}"] = (frame.KNYC__temp_f - state).astype(np.float32)
     frame["solar_elevation"] = solar_elevation(pd.DatetimeIndex(frame.issue_at), 40.78, -73.97)
-    frame["observed_extreme"] = data.running_extremes(reports, frame, settings["target"])
+    frame["observed_extreme"] = (frame[HIGH_COLUMNS[0]] if settings["target"] == "max"
+                                 else data.running_extremes(reports, frame, "min"))
     frame["previous_cli"] = np.nan
     frame["nwp__stitched_point"] = np.nan
     phase = 2 * np.pi * (pd.to_datetime(frame.day).dt.dayofyear - 1) / 365.2425

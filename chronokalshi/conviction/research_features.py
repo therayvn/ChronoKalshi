@@ -7,6 +7,7 @@ import pandas as pd
 from scipy.optimize import minimize_scalar
 from scipy.special import ndtr
 
+from ..temperature import HIGH_COLUMNS
 from .models import Residual, normalized
 
 
@@ -39,7 +40,7 @@ def settlement_observations(path, start, end):
 def weather_features(frame, row, observations, interval, weather_delay):
     first = frame.drop_duplicates("decision_at").set_index("decision_at")
     clock = first.index
-    weather = first.filter(regex=r"^(wx_|nwp_)")
+    weather = first.filter(regex=r"^(wx_|nwp_|running_high_)")
     weather = weather.reindex(clock - pd.Timedelta(minutes=weather_delay), method="ffill")
     weather.index = clock
     for col in weather.filter(regex=r"(_age|_release_age|_run_age)$"):
@@ -55,8 +56,11 @@ def weather_features(frame, row, observations, interval, weather_delay):
     seen = pd.Series(clock, index=clock) - pd.to_timedelta(age.fillna(0), unit="min")
     age = age.where(air.notna())
     released = (seen.gt(seen.shift()) | age.shift().isna()) & age.notna()
-    proxy_high = series("wx_KNYC_minute_max_so_far").combine_first(
-        series("wx_KNYC_metar_max_so_far")).combine_first(air.cummax())
+    if HIGH_COLUMNS[0] in weather:
+        proxy_high = series(HIGH_COLUMNS[0])
+    else:
+        proxy_high = series("wx_KNYC_minute_max_so_far").combine_first(
+            series("wx_KNYC_metar_max_so_far")).combine_first(air.cummax())
     # With no long-coverage NWP run, use current trend and time remaining as a simple proxy.
     trend = series("wx_KNYC_minute_trend_60").combine_first(air - air.shift(max(1, 60 // interval)))
     daylight = (17 - first.hour - weather_delay / 60).clip(0, 4)

@@ -5,6 +5,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+from ..temperature import floor_argument
 from . import boosted_gnn as hybrid
 from .data import NODE
 from .extended_metrics import KEY, block_indices, interval
@@ -81,7 +82,7 @@ def measure_latency(model, frame, paths, banks, sample):
         elif name == hybrid.STATIC:
             def predict():
                 q = hybrid.predict_neural_batch(model.static.saved, row, model.settings, model=model.static.model)
-                return hybrid.settlement_mass(q, row.observed_extreme.to_numpy(), model.settings)
+                return hybrid.settlement_mass(q, floor_argument(row, model.settings["target"], model.settings["measurement_slack_f"]), model.settings)
         else:
             def predict():
                 return hybrid.benchmark_mass(row, model.xgb, model.static, model.settings)

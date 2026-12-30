@@ -6,6 +6,7 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
+from ..temperature import floor_argument
 
 from .data import NODE
 from .models import Prediction, limited, residual_samples
@@ -35,6 +36,8 @@ def coherent_samples(frame, centers, spread, validation, predict, settings, grid
     draws, paths = {}, {}
     issue = frame.issue_at.array.as_unit("ns").asi8
     target = settings["target"]
+    slack = settings["measurement_slack_f"]
+    bound = floor_argument(frame, target, slack)
     for i, center in centers.items():
         if not predict[i]:
             continue
@@ -60,7 +63,7 @@ def coherent_samples(frame, centers, spread, validation, predict, settings, grid
         offsets = pd.Series(error[eligible], index=frame.day.to_numpy()[eligible]).groupby(level=0).first().to_numpy()
         if len(offsets):
             values = (values[:, None] + offsets).ravel()
-        draws[i] = limited(values, obs, target, settings["measurement_slack_f"])
+        draws[i] = limited(values, bound[i], target, slack)
         paths[i] = ([f"validation_path_{j}" for j in range(len(paths_i))], paths_i)
     for i in np.flatnonzero(predict & frame.minutes_left.eq(0).to_numpy() & frame.observed_extreme.notna().to_numpy()):
         rows = validation & frame.minutes_left.eq(0).to_numpy() & frame.observed_extreme.notna().to_numpy()
@@ -69,7 +72,7 @@ def coherent_samples(frame, centers, spread, validation, predict, settings, grid
         offsets = known.dropna().to_numpy()
         if len(offsets):
             obs = frame.observed_extreme.iat[i]
-            draws[i] = limited(obs + offsets, obs, target, settings["measurement_slack_f"])
+            draws[i] = limited(obs + offsets, bound[i], target, slack)
     return draws, paths
 
 
@@ -186,10 +189,11 @@ def _correct_chronos(frame, centers, train, validation, predict, settings, direc
 
     target = settings["target"]
     point = np.full(len(frame), np.nan)
+    bound = floor_argument(frame, target)
     for i, center in centers.items():
         value = extreme(center, target)
         if np.isfinite(value):
-            point[i] = limited([value], frame.observed_extreme.iat[i], target, 0.)[0]
+            point[i] = limited([value], bound[i], target, 0.)[0]
     fit = train & np.isfinite(point)
     use = predict & np.isfinite(point)
     name = "chronos_xgboost_residual"

@@ -10,6 +10,7 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 import torch
 
+from ..temperature import floor_argument
 from ..store import atomic
 from . import data
 from .distributions import empirical_pool
@@ -177,7 +178,7 @@ def reuse_observation_models(lake, output, frame, train, calibration, held, sett
         saved = torch.load(path, weights_only=False, map_location="cpu")
         started = perf_counter()
         q = predict_neural_batch(saved, frame.iloc[ids], settings)
-        _, mass = settlement_mass(q, frame.iloc[ids].observed_extreme.to_numpy(), settings)
+        _, mass = settlement_mass(q, floor_argument(frame.iloc[ids], settings["target"], settings["measurement_slack_f"]), settings)
         batch_seconds = perf_counter() - started
         started = perf_counter()
         predict_neural_batch(saved, frame.iloc[ids[:1]], settings)

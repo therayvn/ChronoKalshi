@@ -8,6 +8,7 @@ import pandas as pd
 from joblib import dump, load
 from sklearn.linear_model import Ridge
 
+from ..temperature import floor_argument
 from ..store import atomic
 from .distributions import constrain, quantile_samples
 from .models import Prediction, residual_samples
@@ -137,7 +138,7 @@ def run(frame, stitched, predict, calibration, models, settings, checkpoint, *, 
         point = dict(zip(ids, quantiles[:, np.argmin(abs(levels - .5))]))
         point_mask = np.full(len(frame), np.nan)
         point_mask[ids] = list(point.values())
-        draws = constrain(quantile_samples(quantiles, levels, settings["samples"]), observed[ids],
+        draws = constrain(quantile_samples(quantiles, levels, settings["samples"]), floor_argument(frame, settings["target"], settings["measurement_slack_f"])[ids],
                           settings["target"], settings["measurement_slack_f"])
         outputs = [Prediction(name, "chronos", "native_aggregate_quantiles", dict(zip(ids, draws)), predict,
                               point=point, details=details, native_quantiles=native)]
@@ -172,7 +173,7 @@ def boost_residual(frame, boost, chronos, calibration, predict, settings):
         return []
     model = Ridge(alpha=100).fit(features[eligible], actual[eligible] - base[eligible])
     shift = model.predict(features)
-    observed = frame.observed_extreme.to_numpy()[ids]
+    observed = floor_argument(frame, settings["target"], settings["measurement_slack_f"])[ids]
     draws = np.stack([boost.samples[i] for i in ids]) + shift[:, None]
     draws = constrain(draws, observed, settings["target"], settings["measurement_slack_f"])
     return [Prediction("chronos3_lightgbm_residual", "chronos", "boost_distribution_with_residual",

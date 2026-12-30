@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from ..features import weather_day
+from ..temperature import HIGH_COLUMNS, running_high
 from .distributions import summarize, window_relation
 
 DAY = pd.Timedelta(days=1)
@@ -57,18 +58,6 @@ def observations_asof(reports, start, end, issue):
     return within.sort_values(["observed_at", "available_at"], kind="stable").drop_duplicates("observed_at", keep="last")
 
 
-def observed_floor(observations):
-    """Use contiguous ASOS minute readings for a conservative CLI-temperature floor."""
-    if "source" not in observations:
-        return np.nan
-    minutes = observations.loc[observations.source.isin(["noaa_asos_minute", "iem_minute"])].set_index("observed_at")
-    if len(minutes) < 5:
-        return np.nan
-    five_minute = minutes.temp_f.resample("min").last().rolling(5, min_periods=5).mean()
-    # Raw minute feeds and the CLI apply different averaging and rounding conventions.
-    return five_minute.max() - 1.0
-
-
 def selected_features(cohort, rows, reports, *, max_age_hours=48):
     """Return engine-ready station features and long issue, forecast, and probability tables."""
     primary = rows.loc[rows.grid_rank.eq(0) & (rows.unit.eq("degF") | rows.statistic.eq("probability")
@@ -83,16 +72,18 @@ def selected_features(cohort, rows, reports, *, max_age_hours=48):
     raw_distributions = []
     probabilistic_surface = []
     issues = []
+    highs = running_high(reports, cohort)
     for day, schedule in cohort.groupby("day", sort=True):
         first, last = schedule.start_at.iat[0], schedule.end_at.iat[0]
         day_rows = primary.loc[primary.day.eq(day)] if "day" in primary else primary
         groups = dict(iter(day_rows.groupby(["station", "product"], sort=False)))
         daily_reports = reports.loc[reports.observed_at.between(first, last, inclusive="left")]
-        for issue in schedule.itertuples(index=False):
+        for issue in schedule.itertuples():
             key = {"day": day, "issue_at": issue.issue_at}
             observed = observations_asof(daily_reports, first, last, issue.issue_at)
-            observed_high = observed.temp_f.max()
-            issues.append(dict(key, observed_high_f=observed_high, observed_floor_f=observed_floor(observed),
+            high = highs.loc[issue.Index]
+            issues.append(dict(key, **high.to_dict(), observed_high_f=high[HIGH_COLUMNS[0]],
+                               observed_floor_f=high[HIGH_COLUMNS[1]],
                                observed_available_at=observed.available_at.max(),
                                observation_count=len(observed)))
             for (station_id, product), group in groups.items():

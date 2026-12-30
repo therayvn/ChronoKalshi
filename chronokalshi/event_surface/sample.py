@@ -135,7 +135,8 @@ def day_sample(path, weather_path, horizon, *, stride=15, latency=1, min_coverag
     _, residual = factor_changes(np.nan_to_num(lagged(move_30, 30)), exposure)
 
     weather = weather_at(weather_path, clock)
-    observed = weather[["wx_KNYC_minute_max_so_far", "wx_KNYC_metar_max_so_far"]].max(axis=1).to_numpy()
+    legacy_high = weather[["wx_KNYC_minute_max_so_far", "wx_KNYC_metar_max_so_far"]].max(axis=1)
+    observed = weather.running_high_nominal_f.combine_first(legacy_high).to_numpy()
     observed_temp = weather.wx_KNYC_minute_temp_f.fillna(weather.wx_KNYC_metar_temp_f).to_numpy()
     remaining = median_available(weather, "nwp_.*_remaining_max$")
     nwp_now = median_available(weather, "nwp_.*_temp_now$")
