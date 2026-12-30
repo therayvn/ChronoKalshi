@@ -6,34 +6,17 @@ Open [01_weather_data_exploration.ipynb](01_weather_data_exploration.ipynb) for 
 
 ## KNYC daily temperature forecasting
 
-The weather-only forecasting pipeline predicts the official Central Park daily maximum or minimum on a configurable issue schedule. The [forecast research report](docs/forecast_research.md) describes the benchmark, evaluation limits, archive layout, and deployment commands.
+The active daily-high forecasts use XGBoost and LightGBM with point-in-time Celsius METAR correction. Latest forecasts remaining warming from the latest report, while High Hurdle models both the chance and size of additional warming above the inferred high. IFS HRES, HRRR, NBM NBH, and the combined Trio configuration share the same feature pipeline.
 
-The [full-year probabilistic evaluation](07_extended_probabilistic_model_evaluation.ipynb) covers December 2025 through November 2026. Run it from the local weather lake with the commands in the [extended forecast guide](docs/extended_forecast.md).
+Open the [primary evaluation notebook](29_running_high_evaluation.ipynb) for common-sample CRPS, Kalshi bucket scores, calibration, and the retirement retrospective. See the [running-high workflow](docs/running_high.md) for training, live replay, and the benchmark controls.
 
-The [Full GNN experiment](09_full_gnn_research.ipynb) extends the archived Central Park GNN with a 24-hour station-level NWP trajectory. The [architecture and replay guide](docs/full_gnn.md) covers training, the ensemble comparison, and potential look-ahead bias from stitched historical NWP.
+The [NBM data guide](docs/nbm.md) covers NOAA National Blend of Models ingestion. The [NBM coverage notebook](25_nbm_historical_coverage.ipynb) tracks archive coverage and transfer costs. Use `python -m chronokalshi ifs-single-runs` to estimate archive quota for 00 and 12 UTC IFS HRES temperature runs. [IFS ingestion guide](docs/ifs_single_runs.md)
 
-The [Crazy 8 NWP benchmark](14_crazy_8_nwp_benchmark.ipynb) evaluates the frozen eight-hour blend against the Historical Forecast API for ECMWF AIFS Single, ECMWF IFS HRES, NOAA HRRR, and NOAA GFS. It reads the settled IFS benchmark schedule and component PMFs from the local lake and caches missing KNYC trajectories. Set `CRAZY8_DOWNLOAD=0` to reproduce the notebook using local data only. `CRAZY8_ARCHIVE_THROUGH` overrides the acquisition cutoff without changing the held-out calendar.
-
-The [Boosted GNN evaluation](boosted_gnn_evaluation.ipynb) compares quantile-specific XGBoost corrections to Crazy 8. The [Boosted GNN guide](docs/boosted_gnn.md) documents its frozen encoder, training calendar, and replay interface.
-
-The [Crazy 8 probability evaluation](16_crazy8_probability_evaluation.ipynb) compares direct integer PMFs, settlement calibration, and market residuals against the frozen Crazy 8 and Kalshi baselines. The [research report](docs/crazy8_probability.md) documents the training command and common operational test sample.
-
-The [IFS HRES single-run evaluation](11_ifs_single_run_evaluation.ipynb) is the active Central Park daily maximum benchmark. It uses 00Z and 12Z runs from the normalized IFS archive and keeps the historical experiments reproducible. See the [benchmark guide](docs/ifs_forecast.md) for training, replay, and the archive coverage limits.
-
-The [NBM data guide](docs/nbm.md) covers historical and operational NOAA National Blend of Models ingestion and point-in-time training inputs. The [historical coverage notebook](25_nbm_historical_coverage.ipynb) tracks archive coverage, storage, and transfer costs.
-
-The [deterministic NWP comparison](26_deterministic_nwp_model_comparison.ipynb) compares XGBoost Residual, Full GNN, and Crazy 8 using IFS HRES, HRRR, NBM NBH, or all three. All scores use the same forecast issues shared with frozen Crazy 8 during the IFS benchmark test period of December 1, 2025 through December 16, 2026. Run `python -m chronokalshi.forecast.deterministic_run --phase inventory` to inspect the local archive. Use `--phase all` to fit and evaluate the models or `--phase report` to rescore saved matched predictions.
-
-Run `python -m chronokalshi ifs-single-runs` to estimate quota for the 00 and 12 UTC IFS HRES temperature runs. Add `--apply --max-phase 2` to backfill the first 24 forecast hours for KNYC, then use remaining quota for the other stations. [Ingestion guide](docs/ifs_single_runs.md) · [Monitoring notebook](10_ifs_single_run_ingestion.ipynb)
-
-1. [Model training](03_model_training.ipynb)
-2. [Cross-model evaluation](04_cross_model_evaluation.ipynb)
-3. [Distribution evolution](05_distribution_evolution.ipynb)
-4. [Weather regimes and explainability](06_weather_regime_and_explainability.ipynb)
+The [historical notebook archive](archive/notebooks/README.md) preserves the earlier GNN, Crazy 8, checkpoint, and ensemble studies.
 
 ## Run the pipeline
 
-The executed [final readiness audit](02_final_data_readiness_audit.ipynb) covers KNYC across the six planned architectures. The [coverage and quality report](docs/readiness/data_quality_coverage.md), [feature registry](docs/readiness/feature_registry.csv), [model requirements](docs/readiness/model_requirements.csv), [historical-to-live matrix](docs/readiness/historical_live_compatibility.csv), and [usable periods](docs/readiness/usable_periods.csv) use the same audit snapshot. The monthly Parquet tables sit under `data/readiness/`. `data/readiness/examples/manifest.json` describes the actual-data fixtures and identifies their forecast runs. Fixture labels are stored separately from predictors.
+The executed [final readiness audit](02_final_data_readiness_audit.ipynb) records the earlier KNYC data-readiness study. The [coverage and quality report](docs/readiness/data_quality_coverage.md), [feature registry](docs/readiness/feature_registry.csv), [model requirements](docs/readiness/model_requirements.csv), [historical-to-live matrix](docs/readiness/historical_live_compatibility.csv), and [usable periods](docs/readiness/usable_periods.csv) use the same audit snapshot. The monthly Parquet tables sit under `data/readiness/`. `data/readiness/examples/manifest.json` describes the actual-data fixtures and identifies their forecast runs. Fixture labels are stored separately from predictors.
 
 ```powershell
 python -m pip install -e .
@@ -61,7 +44,7 @@ python -m unittest discover -s tests -v
 
 Historical defaults, providers, variables, station-specific options, and feature horizons are in [config/history.toml](config/history.toml). Date ranges use inclusive starts and exclusive ends. Run source backfills independently and split large backfills by calendar period. For IEM observations, pass `--stations KNYC KLGA` or add `[observations.minute.stations.KNYC]` with a `start` and `end` in TOML. For provider forecast products, see the per-model settings under `nwp.models`. The CLI accepts `--lake` and `--config` before the subcommand.
 
-Use `hrrr-native` to populate the nine-station lake for Crazy 8. The default window starts March 22, 2021 and ends before December 17, 2026. The collector checks all 24 UTC cycles. It covers F00–F48 for 00, 06, 12 and 18 UTC, and F00–F18 for the other cycles. Existing station values count toward coverage. The collector reads only the University of Utah Zarr chunks intersecting the station network and fills missing fields or leads from NOAA GRIB2 byte ranges. NOAA supplies F00. An incomplete cycle can be retried by running the same command. [University of Utah HRRR Zarr archive](https://mesowest.utah.edu/html/hrrr/zarr_documentation/) · [NOAA HRRR archive](https://registry.opendata.aws/noaa-hrrr-pds/)
+Use `hrrr-native` to populate the nine-station forecast lake. The default window starts March 22, 2021 and ends before December 17, 2026. The collector checks all 24 UTC cycles. It covers F00–F48 for 00, 06, 12 and 18 UTC, and F00–F18 for the other cycles. Existing station values count toward coverage. The collector reads only the University of Utah Zarr chunks intersecting the station network and fills missing fields or leads from NOAA GRIB2 byte ranges. NOAA supplies F00. An incomplete cycle can be retried by running the same command. [University of Utah HRRR Zarr archive](https://mesowest.utah.edu/html/hrrr/zarr_documentation/) · [NOAA HRRR archive](https://registry.opendata.aws/noaa-hrrr-pds/)
 
 ```powershell
 python -m chronokalshi nwp hrrr-native --cycles 0 6 12 18 --fields temperature_2m

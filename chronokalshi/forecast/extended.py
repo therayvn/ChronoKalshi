@@ -1,6 +1,5 @@
 """Run the full-calendar, past-valid probabilistic benchmark."""
 
-import argparse
 from dataclasses import replace
 import json
 import logging
@@ -238,22 +237,7 @@ def run(lake, directory, settings, checkpoint, *, resume=False, skip_chronos=Fal
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--config", type=Path, default=Path("config/extended_forecast.toml"))
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--target", choices=["max", "min"])
-    parser.add_argument("--chronos-checkpoint", type=Path)
-    parser.add_argument("--skip-chronos", action="store_true")
-    parser.add_argument("--chronos-only", action="store_true", help="Cache the independent zero-shot stage")
-    parser.add_argument("--resume", action="store_true")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    settings = tomllib.loads(args.config.read_text())["experiment"]
-    settings["target"] = args.target or settings["target"]
-    run(args.lake, args.output or args.lake / f"forecast/extended_probabilistic_{settings['target']}", settings,
-        args.chronos_checkpoint or args.lake / "forecast/chronos3_tiny", resume=args.resume,
-        skip_chronos=args.skip_chronos, chronos_only=args.chronos_only)
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

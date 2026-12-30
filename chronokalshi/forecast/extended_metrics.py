@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from .run import write
+from .artifacts import write
 
 KEY = ["day", "issue_at"]
 VALUES = ["crps", "absolute_error", "square_error", "error", "covered_90", "width_90"]

@@ -125,3 +125,21 @@ class RemainingUpsideTests(unittest.TestCase):
         result, = paired_rows(left, right, days, np.ones((3, 3)), None)
         assert result["forecasts"] == 2
         assert result["improvement"] == 2.
+
+
+    def test_retrospective_includes_ifs_edge_window(self):
+        from chronokalshi.forecast.consolidated_evaluation import comparisons
+
+        issue = pd.Timestamp("2025-12-01 18:00", tz="UTC")
+        row = dict(day="2025-12-01", issue_at=issue, hour=13, configuration="IFS", objective="high",
+                   calibrated=True, upside_regime="zero", rounding_regime="exact", afternoon_regime="other",
+                   bucket_boundary="Adjacent", bucket_brier=.5, bucket_log_loss=1., exceedance_brier=.2)
+        active = row | dict(model="active", role="primary", method="hurdle", variant="corrected",
+                            architecture="xgboost", crps=.5)
+        archived = row | dict(model="archived", role="retired", method="frozen", variant="legacy",
+                              architecture="static_gnn", crps=1.)
+        settings = dict(seed=19, bootstrap_block_days=7, bootstrap_repeats=10)
+        result = comparisons(pd.DataFrame([active, archived]), settings, retrospective=True)
+        window = result.loc[result.group.eq("historical_ifs_edge")].iloc[0]
+        self.assertEqual(window.issues, 1)
+        self.assertEqual(window.crps_improvement, .5)

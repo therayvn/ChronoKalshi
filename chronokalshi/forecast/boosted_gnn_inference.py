@@ -1,6 +1,5 @@
 """Replay or serve a Boosted GNN bundle using information available at issuance."""
 
-import argparse
 import json
 from pathlib import Path
 
@@ -71,18 +70,7 @@ def forecast_issue(model, lake, day, issue, names=None, *, hindcast=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--run", type=Path)
-    parser.add_argument("--day", required=True)
-    parser.add_argument("--issue", required=True)
-    parser.add_argument("--model", action="append", help="Model label from the comparison table")
-    parser.add_argument("--hindcast", action="store_true")
-    args = parser.parse_args(argv)
-    model = hybrid.BoostedGNN(args.run or args.lake / "forecast/boosted_gnn_max")
-    mass = forecast_issue(model, args.lake, args.day, args.issue, args.model, hindcast=args.hindcast)
-    print(json.dumps({"day": args.day, "issue_at": args.issue, "outcomes": model.grid.tolist(),
-                      "forecasts": {key: pmf[0].tolist() if pmf[0].any() else None for key, pmf in mass.items()}}))
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

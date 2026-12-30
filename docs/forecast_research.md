@@ -1,6 +1,8 @@
 # KNYC daily temperature forecasting
 
-See the [full-year probabilistic evaluation](../07_extended_probabilistic_model_evaluation.ipynb) and [extended forecast guide](extended_forecast.md) for the updated benchmark.
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
+See the [full-year probabilistic evaluation](../archive/notebooks/07_extended_probabilistic_model_evaluation.ipynb) and [extended forecast guide](extended_forecast.md) for the updated benchmark.
 
 The target is the NWS Central Park CLINYC maximum, or minimum when configured. The climate window runs from 05:00 UTC through 05:00 UTC the next day, with the right endpoint excluded from the observed extreme. Forecasts begin at 10 a.m. Eastern on the preceding day and include the climate-window endpoint. Offsets distinguish repeated Eastern clock hours across the fall daylight saving transition. A target date keeps the same outcome at every issuance. [NWS climate observation periods](https://www.weather.gov/lot/weather_observations_faq)
 
@@ -53,7 +55,7 @@ python -m chronokalshi.forecast.history
 python -m chronokalshi.forecast.finetune --steps 12
 python -m chronokalshi.forecast.finetune --compare-resolution 15
 python -m chronokalshi.forecast.profile
-python scripts/build_forecast_notebooks.py --execute
+python archive/notebooks/build_forecast_notebooks.py --execute
 python -m unittest discover -s tests -v
 ```
 

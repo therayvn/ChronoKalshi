@@ -329,6 +329,25 @@ def observations(root, cache, settings, start, end, target, *, cutoff=None):
                         checkpoint=checkpoint_keys(frame)), stations.reset_index(drop=True)
 
 
+def observation_delay(frame, stations, settings):
+    """Replay the causal station state from an earlier scheduled cutoff."""
+    delay = settings["observation_delay_minutes"]
+    if delay <= 0 or delay % settings["issue_minutes"]:
+        raise ValueError("Observation delay must be a positive multiple of issuance cadence")
+    requests = frame.issue_at - pd.Timedelta(minutes=delay)
+    unique = frame.drop_duplicates("issue_at")
+    station_fields = [name for name in frame if name.partition("__")[0] in stations]
+    upstream = [*station_fields, "history"]
+    aligned = unique.set_index("issue_at")[upstream].reindex(requests).set_axis(frame.index)
+    empty_history = np.full(settings["context_steps"] * len(stations) * len(NODE), np.nan, dtype="float32")
+    aligned["history"] = [value if isinstance(value, np.ndarray) else empty_history for value in aligned.history]
+    high_columns = ["observed_extreme", *(name for name in HIGH_COLUMNS if name in frame)]
+    same_day = frame.set_index(["day", "issue_at"])[high_columns].reindex(pd.MultiIndex.from_arrays([frame.day, requests]))
+    aligned[high_columns] = same_day.set_axis(frame.index)
+    aligned["observation_cutoff_utc"] = requests
+    return pd.concat([frame.drop(columns=[*upstream, *high_columns]), aligned], axis=1)
+
+
 def shared_features(frame, stations, edges):
     angle = 2 * np.pi * (pd.to_datetime(frame.day).dt.dayofyear - 1) / 365.2425
     frame["season_sin"], frame["season_cos"] = np.sin(angle), np.cos(angle)

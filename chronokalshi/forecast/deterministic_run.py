@@ -1,4 +1,4 @@
-﻿"""Prepare, train and evaluate the deterministic IFS HRES, HRRR and NBM experiment."""
+﻿"""Inventory IFS HRES, HRRR and NBM and prepare their point-in-time features."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -11,31 +11,28 @@ import tomllib
 from filelock import FileLock
 import pandas as pd
 import pyarrow.parquet as pq
-import torch
 
-from ..store import atomic, months
+from ..store import months
 from . import data
-from .boosted_gnn_run import ARCHIVE, DEFAULT_BENCHMARK
-from .deterministic_evaluation import archived, matched_test_mask, report
 from .deterministic_features import prepare_features, weather_regime
-from .deterministic_models import ABLATIONS, FAMILIES, PRIMARY, suite
 from .deterministic_nwp import SOURCES, archives, prepare_runs
 from .extended_metrics import KEY, clock_slot
-from .gnn_explainability import signature
-from .ifs_run import observation_delay, station_registry
-from .run import write
+from .artifacts import json_write, signature, station_registry, write
+from .model_registry import PRIMARY
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
-DEFAULT_CONFIG = ROOT / "config/deterministic_nwp.toml"
+DEFAULT_CONFIG = ROOT / "config/running_high.toml"
 DEFAULT_OUTPUT = "forecast/deterministic_nwp"
 STATION_FEED_POINTER = "station_feed_latest.json"
 
 
 def configuration(path):
-    base = tomllib.loads((ROOT / "config/extended_forecast.toml").read_text(encoding="utf-8"))["experiment"]
     definitions = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-    settings = base | definitions["experiment"]
+    defaults = tomllib.loads(DEFAULT_CONFIG.read_text(encoding="utf-8-sig"))["experiment"]
+    settings = defaults | definitions["experiment"]
+    if settings["observation_delay_minutes"] > 0 and "station_feed_delay_minutes" not in definitions["experiment"]:
+        settings.pop("station_feed_delay_minutes", None)
     if not settings["start"] < settings["validation_start"] < settings["test_start"] < settings["end"]:
         raise ValueError("Expected start < validation_start < test_start < end")
     if settings["issue_minutes"] != 60 or settings["target"] != "max":
@@ -50,10 +47,6 @@ def configuration(path):
                for value in settings["brier_thresholds_f"]):
         raise ValueError("Brier thresholds must be within the settlement grid")
     return definitions, settings
-
-
-def json_write(path, obj):
-    atomic(path, lambda stage: stage.write_text(json.dumps(obj, indent=2), encoding="utf-8"))
 
 
 def time_range(settings):
@@ -83,15 +76,11 @@ def observation_files(lake, settings):
 
 def file_snapshot(lake, table, settings):
     paths = [Path(path) for path in table.file]
-    benchmark = lake / DEFAULT_BENCHMARK
-    paths.extend([benchmark / "configuration.json", benchmark / "schedule.parquet",
-                  *(benchmark / "predictions" / f"{name}.parquet" for name in ARCHIVE.values())])
     paths.extend(lake.glob("normalized/daily/source=nws_cli/year=*/rows.parquet"))
     paths.extend(lake.glob("metadata/*.parquet"))
     forecast = Path(__file__).parent
     code = [*forecast.glob("deterministic_*.py"),
-            *(forecast / f"{name}.py" for name in ("data", "neural", "full_gnn", "full_gnn_nwp", "ifs_run",
-                                                   "models", "clock_blend", "distributions")),
+            *(forecast / f"{name}.py" for name in ("data", "full_gnn_nwp", "model_registry")),
             ROOT / "chronokalshi/features.py", ROOT / "chronokalshi/temperature.py"]
     return signature([*paths, *code, *observation_files(lake, settings)])
 
@@ -129,7 +118,7 @@ def observation_frame(lake, cache, settings):
     raw["observed_extreme"] = raw["observed_max"]
     edges = pd.read_parquet(lake / "metadata/edges.parquet")
     frame = (raw.assign(observation_cutoff_utc=raw.issue_at) if "station_feed_delay_minutes" in settings
-             else observation_delay(raw, tuple(geography.station), settings))
+             else data.observation_delay(raw, tuple(geography.station), settings))
     frame = data.add_labels(data.shared_features(frame, geography, edges), data.cli_labels(lake, "max"))
     frame["split"] = data.split_days(frame, settings, settings["start"])
     frame.loc[frame.actual.isna() | frame.label_at.le(frame.issue_at), "split"] = "excluded"
@@ -183,7 +172,7 @@ def matched_coverage(frame, settings, test):
     rows = [{"cohort": "matched", "configuration": label, "split": split, "days": count,
              "issues": len(split_dates), "minimum_days": minimum, "ready": ready,
              "first_day": split_dates.min(), "last_day": split_dates.max()}
-            for label in PRIMARY | ABLATIONS
+            for label in PRIMARY
             for split, count, minimum, split_dates in zip(splits, days, minimums, dates, strict=True)]
     return masks, ready, pd.DataFrame(rows)
 
@@ -194,23 +183,19 @@ def schedule_only(frame):
     return frame.drop(columns=drop)
 
 
-def run(lake, output, path, phase, models, families, *, station_feed_delay_minutes=None):
+def run(lake, output, path, phase, *, station_feed_delay_minutes=None):
     definitions, settings = configuration(path)
+    settings.pop("legacy_running_high", None)
     pointer_name = "latest.json"
+    if station_feed_delay_minutes is None:
+        station_feed_delay_minutes = settings.get("station_feed_delay_minutes")
     if station_feed_delay_minutes is not None:
         if station_feed_delay_minutes < 0:
             raise ValueError("Station feed delay must be nonnegative")
         settings.update(station_feed_delay_minutes=station_feed_delay_minutes, observation_delay_minutes=0)
         pointer_name = STATION_FEED_POINTER
-    torch.set_num_threads(settings["threads"])
     output.mkdir(parents=True, exist_ok=True)
     with FileLock(output / "workflow.lock"):
-        if phase == "report":
-            pointer = json.loads((output / pointer_name).read_text(encoding="utf-8"))
-            target = output / pointer["run"]
-            manifest = json.loads((target / "configuration.json").read_text(encoding="utf-8"))
-            report(lake, target, pd.read_parquet(target / "schedule.parquet"), manifest["settings"])
-            return target
         table = inventory(lake, definitions, settings)
         write(output, "archive_inventory", table)
         if phase == "inventory":
@@ -235,8 +220,9 @@ def run(lake, output, path, phase, models, families, *, station_feed_delay_minut
         if file_snapshot(lake, inventory(lake, definitions, settings), settings) != fingerprint:
             raise RuntimeError("Archive inputs changed during preparation. Rerun to use a consistent snapshot.")
         audit, provenance = audit_schedule(frame, runs)
-        frozen_ids, _ = archived(lake, frame, settings)
-        masks, ready, coverage = matched_coverage(frame, settings, matched_test_mask(frame, frozen_ids))
+        test = (frame.split.eq("test") & frame.actual.notna()
+                & frame[[f"{source}_available" for source in SOURCES]].all(axis=1)).to_numpy()
+        _, _, coverage = matched_coverage(frame, settings, test)
         json_write(target / "configuration.json", {"settings": settings, "definitions": definitions,
                                                    "input_signature": fingerprint})
         write(target, "point_in_time_audit", audit)
@@ -248,20 +234,6 @@ def run(lake, output, path, phase, models, families, *, station_feed_delay_minut
             write(target, "prepared", frame)
         json_write(output / pointer_name, {"run": target.relative_to(output).as_posix()})
         LOG.info("Prepared %d issuances. Inspect coverage.parquet for cohort readiness.", len(frame))
-        if phase in ("train", "all"):
-            status = []
-            for label in models:
-                status.append({"cohort": "matched", "configuration": label, "status": "ready" if ready else "waiting"})
-                if not ready:
-                    LOG.info("%s needs more matched coverage", label)
-                    continue
-                LOG.info("Fitting %s on the matched calendar", label)
-                suite(frame, geography, edges, runs, masks, settings, definitions["full_gnn"], target,
-                      label, (PRIMARY | ABLATIONS)[label], "matched", enabled_families=families)
-                status[-1]["status"] = "trained"
-            write(target, "training_status", pd.DataFrame(status))
-        if phase == "all":
-            report(lake, target, schedule, settings)
         return target
 
 
@@ -272,13 +244,10 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--station-feed-delay-minutes", type=int,
                         help="Use KNYC METAR and nearby ASOS/METAR with a per-report delay, in a separate snapshot")
-    parser.add_argument("--phase", choices=("inventory", "prepare", "train", "report", "all"), default="all")
-    parser.add_argument("--model", action="append", choices=tuple(PRIMARY | ABLATIONS))
-    parser.add_argument("--family", action="append", choices=FAMILIES)
+    parser.add_argument("--phase", choices=("inventory", "prepare"), default="prepare")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     path = run(args.lake, args.output or args.lake / DEFAULT_OUTPUT, args.config, args.phase,
-               args.model or tuple(PRIMARY | ABLATIONS), args.family or FAMILIES,
                station_feed_delay_minutes=args.station_feed_delay_minutes)
     print(path.resolve())
 

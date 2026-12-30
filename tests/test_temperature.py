@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from chronokalshi.forecast.remaining_upside import integrate_high_uncertainty, reconstruct, targets
+from chronokalshi.forecast.remaining_upside import Forecast, integrate_high_uncertainty, reconstruct, targets
 from chronokalshi.temperature import HIGH_COLUMNS, asos_fahrenheit, running_high
 
 
@@ -54,3 +54,30 @@ class KNYCRunningHighTests(unittest.TestCase):
         estimate = reconstruct([[-1., 1.]], rows, "high")
         np.testing.assert_allclose(estimate, [[69., 70.8]])
         np.testing.assert_allclose(integrate_high_uncertainty(estimate, rows), [[69., 70.8, 70., 70.8]])
+
+    def test_hurdle_uncertainty_preserves_weight_and_both_feasible_floor_outcomes(self):
+        rows = pd.DataFrame({HIGH_COLUMNS[1]: [69.], HIGH_COLUMNS[2]: [70.]})
+        base = Forecast.hurdle(np.array([[71.]]), np.array([69.]), np.array([.2]))
+        mixed = base.integrate_bounds(rows)
+        np.testing.assert_allclose(mixed.weights.sum(axis=1), 1.)
+        np.testing.assert_allclose(mixed.mass({"outcome_min": 69, "outcome_max": 71}),
+                                   [[0., .4, .4, .2, 0.]])
+        self.assertTrue((np.diff(mixed.draws, axis=1) >= 0).all())
+
+    def test_legacy_hurdle_keeps_a_fractional_report_floor(self):
+        from chronokalshi.forecast.remaining_upside_trees import predict
+
+        class Center:
+            def predict(self, x):
+                return np.full(len(x), np.log(.1))
+
+        class Event:
+            def predict_proba(self, x):
+                return np.tile([.8, .2], (len(x), 1))
+
+        rows = pd.DataFrame({"observed_extreme": [69.8], HIGH_COLUMNS[1]: [69.8]})
+        checkpoint = dict(engine="xgboost", objective="high", method="zero_inflated", sources=(),
+                          columns=[], variant="legacy", center=Center(), event=Event(), log_sd=.15)
+        forecast = predict(checkpoint, rows, {"quantiles": [.5], "samples": 5})
+        self.assertTrue((forecast.draws >= 69.8).all())
+        np.testing.assert_allclose(forecast.mass({"outcome_min": 68, "outcome_max": 72}).sum(axis=1), 1.)

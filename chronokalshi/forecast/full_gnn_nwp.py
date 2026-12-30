@@ -13,7 +13,7 @@ from ..store import atomic
 from ..ifs_archive import MODEL as IFS_MODEL, archive_paths
 from ..nbm.nwp import MODEL as NBH_MODEL, SOURCE as NBH_SOURCE
 from .data import EASTERN
-from .gnn_explainability import signature
+from .artifacts import signature
 
 STITCHING_BIAS = ("Historical Open-Meteo stitches successive model runs. Forward valid hours can use "
                   "runs initialized after issuance. These exploratory results can overstate live skill.")

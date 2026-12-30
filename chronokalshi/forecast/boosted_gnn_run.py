@@ -1,6 +1,5 @@
 """Train and replay the Boosted GNN experiment on the frozen IFS benchmark calendar."""
 
-import argparse
 import json
 import logging
 from pathlib import Path
@@ -343,25 +342,7 @@ def run_models(lake, benchmark, output, settings, config, state, encoders):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--benchmark", type=Path)
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--phase", choices=("encoders", "all"), default="all")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    benchmark = args.benchmark or args.lake / DEFAULT_BENCHMARK
-    output = args.output or args.lake / DEFAULT_OUTPUT
-    if output.resolve() == benchmark.resolve():
-        raise ValueError("Hybrid outputs must be separate from the preserved benchmark")
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "models").mkdir(exist_ok=True)
-    with FileLock(output / "run.lock"):
-        settings, config, prepared = prepare_experiment(args.lake, benchmark, output, args.config)
-        encoders = build_encoders(output, settings, config, prepared)
-        if args.phase == "all":
-            run_models(args.lake, benchmark, output, settings, config, prepared, encoders)
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

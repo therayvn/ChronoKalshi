@@ -156,9 +156,9 @@ def align_and_score(entry, market, mappings):
             .join(scores).assign(model=entry.model, run=entry.run, model_age=model_age)), dropped
 
 
-def score_models(lake, market, mappings, *, replay_boosted=True, nwp_controls=True):
+def score_models(lake, market, mappings, *, replay_boosted=False, nwp_controls=False, historical=False):
     frames, inventory = [], []
-    for entry in forecasts(lake, market, replay_boosted=replay_boosted, nwp_controls=nwp_controls):
+    for entry in forecasts(lake, market, replay_boosted=replay_boosted, nwp_controls=nwp_controls, historical=historical):
         frame, dropped = align_and_score(entry, market, mappings)
         eligible = frame.loc[frame.lookahead.isin(OPERATIONAL)] if not frame.empty else frame
         inventory.append(dict(model=entry.model, run=entry.run, representation=entry.representation,

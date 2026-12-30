@@ -1175,7 +1175,7 @@ def source_screen(lake):
     return pd.DataFrame(record)
 
 
-def run(lake, output, *, graphs=True):
+def run(lake, output, *, graphs=False):
     output.mkdir(parents=True, exist_ok=True)
     started = perf_counter()
     frame, geo, edges, settings, graph = prepare(lake, output)
@@ -1289,10 +1289,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lake", type=Path, default=Path("data"))
     parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--trees-only", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run(args.lake, args.output, graphs=not args.trees_only)
+    run(args.lake, args.output)
 
 
 if __name__ == "__main__":

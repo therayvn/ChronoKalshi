@@ -1,6 +1,5 @@
 ﻿"""Train or replay Full GNN on ChronoKalshi's archived issuance calendar."""
 
-import argparse
 import json
 import logging
 from pathlib import Path
@@ -196,30 +195,7 @@ def replay(lake, checkpoint, day, issue, config):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--config", type=Path, default=Path("config/full_gnn.toml"))
-    parser.add_argument("--benchmark", type=Path)
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--variants", nargs="+", choices=list(VARIANTS), default=list(VARIANTS))
-    parser.add_argument("--resume", action="store_true")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--train-only", action="store_true")
-    mode.add_argument("--report-only", action="store_true")
-    mode.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--day")
-    parser.add_argument("--issue")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    config = tomllib.loads(args.config.read_text(encoding="utf-8"))["full_gnn"]
-    if args.checkpoint:
-        if not args.day or not args.issue:
-            parser.error("--checkpoint requires --day and --issue")
-        print(json.dumps(replay(args.lake, args.checkpoint, args.day, args.issue, config), indent=2))
-    else:
-        run = args.benchmark or args.lake / "forecast/extended_probabilistic_max"
-        train_run(args.lake, run, args.output or args.lake / "forecast/full_gnn_max", config, args.variants,
-                  resume=args.resume, train_only=args.train_only, report_only=args.report_only)
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 ﻿# Full GNN
 
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
 Full GNN forecasts the Central Park daily maximum as 11 quantiles and an integer-degree probability mass function. It extends the archived `stgnn_stitched` GNN while using the same nine stations, observation features, issuance schedule, target definition and test calendar. The experiment reuses the other forecasts and the original ensemble in the extended benchmark archive.
 
 ## Historical NWP limitation
@@ -56,8 +58,8 @@ Install the repository's forecast extras and run these commands from its root.
 
 ```powershell
 python -m chronokalshi.forecast.full_gnn_run --resume
-python scripts/build_full_gnn_notebook.py
-python scripts/build_full_gnn_notebook.py --execute data/forecast/full_gnn_max/09_full_gnn_research_executed.ipynb
+python archive/notebooks/build_full_gnn_notebook.py
+python archive/notebooks/build_full_gnn_notebook.py --execute data/forecast/full_gnn_max/09_full_gnn_research_executed.ipynb
 ```
 
 The runner uses `config/full_gnn.toml` and the preexisting `data/forecast/extended_probabilistic_max` archive. It starts training on March 23, 2021, the earliest local Historical Forecast date with GFS coverage. The training window ends at the original benchmark's January 2025 validation boundary, with the existing label-availability embargo. The test interval is December 1, 2025 through November 30, 2026. Every archived validation and test row is checked against the original calendar by settlement date, issue time, split and official outcome.

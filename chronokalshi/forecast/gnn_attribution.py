@@ -1,6 +1,5 @@
 ﻿"""Checkpoint interventions, graph tracing and full-calendar input attribution."""
 
-import argparse
 from pathlib import Path
 
 import numpy as np
@@ -321,22 +320,8 @@ def attribute(run, inputs, directory, settings, *, steps=12, models=GRAPH_MODELS
     return output
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--target", default="max", choices=("max", "min"))
-    parser.add_argument("--run", type=Path)
-    parser.add_argument("--cache", type=Path)
-    parser.add_argument("--steps", type=int, default=12)
-    parser.add_argument("--only", nargs="+", choices=GRAPH_MODELS)
-    args = parser.parse_args()
-    if args.steps < 1:
-        parser.error("Use a positive number of integration steps")
-    run = args.run or args.lake / "forecast" / f"extended_probabilistic_{args.target}"
-    cache = args.cache or args.lake / "forecast" / f"gnn_explainability_{args.target}"
-    directory, settings = workspace(args.lake, run, cache)
-    inputs = prepare(args.lake, run, directory, settings)
-    print(attribute(run, inputs, directory, settings, steps=args.steps, models=args.only or GRAPH_MODELS))
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

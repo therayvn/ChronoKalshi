@@ -48,7 +48,7 @@ def station_high(reports, rows):
     return high, age
 
 
-def observation_features(lake, frame, geography, settings):
+def observation_features(lake, frame, geography, settings, *, retrospective=True):
     """Read only temperature reports for the station-day extrema and peak regimes."""
     out, diagnostics = {}, {}
     first, end = frame.start_at.min(), frame.end_at.max()
@@ -56,7 +56,7 @@ def observation_features(lake, frame, geography, settings):
     def station_values(station):
         raw = read_observations(lake, [station], first, end, ["temp_f"])
         high, age = station_high(forecast_station_reports(raw, station, settings), frame)
-        if station != "KNYC":
+        if station != "KNYC" or not retrospective:
             return station, high, age, {}
         exact = exact_observations(raw, station, research_event_time=True).temp_f.dropna()
         day = weather_day(exact.index)
@@ -86,6 +86,8 @@ def observation_features(lake, frame, geography, settings):
         for station, high, age, detail in pool.map(station_values, geography.station):
             temp = frame[f"{station}__temp_f"].to_numpy()
             if station == "KNYC":
+                out["running_high_observed_f"] = high
+                out["running_high_observed_age_hours"] = age
                 same = np.isclose(high, frame.observed_extreme, equal_nan=True)
                 high = frame.observed_extreme.to_numpy()
                 if HIGH_COLUMNS[-1] in frame:
@@ -174,7 +176,14 @@ def forward_features(frame, provider, batch_size):
     return pd.concat(batches)
 
 
-def tree_columns(frame, stations, sources):
+def tree_columns(frame, stations, sources, variant="corrected"):
     prefixes = tuple(f"nwp__{key}__" for key in (*sources, *(("dis",) if len(sources) == 3 else ())))
-    return [key for key in feature_sets(frame, stations)["residual"]
-            if not key.startswith("nwp__") or key.startswith(prefixes)] + list(TIME_EXTRA)
+    columns = [key for key in feature_sets(frame, stations)["residual"]
+               if not key.startswith("nwp__") or key.startswith(prefixes)] + list(TIME_EXTRA)
+    if variant == "unconditioned":
+        columns = [key for key in columns if key != "observed_extreme"
+                   and not key.startswith("warming_history_")
+                   and not key.endswith(("__daily_high", "__deficit", "__hours_since_peak", "_rise_from_high"))]
+    if variant == "corrected":
+        columns += [key for key in (*HIGH_COLUMNS[1:3], HIGH_COLUMNS[4]) if key in frame]
+    return columns

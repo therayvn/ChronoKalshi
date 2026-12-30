@@ -1,6 +1,5 @@
 """Rebuild evaluation outputs from completed archives and saved score rows."""
 
-import argparse
 import json
 from pathlib import Path
 import tomllib
@@ -94,18 +93,8 @@ def replay(directory, lake, settings, *, recover=False, metadata_only=False):
         atomic(directory / "manifest.json", lambda path: path.write_text(json.dumps(record, indent=2)))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--config", type=Path, default=Path("config/forecast.toml"))
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--recover", action="store_true")
-    parser.add_argument("--metadata-only", action="store_true")
-    args = parser.parse_args()
-    settings = tomllib.loads(args.config.read_text())["experiment"]
-    settings["target"] = args.directory.name.rsplit("_", 1)[-1]
-    replay(args.directory, args.lake, settings, recover=args.recover or args.metadata_only,
-           metadata_only=args.metadata_only)
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

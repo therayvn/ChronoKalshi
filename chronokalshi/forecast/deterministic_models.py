@@ -15,6 +15,7 @@ from .boosted_gnn import SMOOTH
 from .clock_blend import pool_pair
 from .deterministic_features import Provider, TrioDisagreement, static_nodes
 from .deterministic_nwp import SOURCES
+from .model_registry import PRIMARY, slug
 from .distributions import settlement_bins
 from .extended_metrics import clock_slot
 from .full_gnn_report import score
@@ -25,16 +26,11 @@ from .neural import neural_models
 from .run import write
 
 FAMILIES = ("Residual", "Full GNN", "Crazy 8")
-PRIMARY = {"IFS": ("ifs",), "HRRR": ("hrrr",), "NBM": ("nbm",), "Trio": SOURCES}
 NO_DISAGREEMENT = "Trio No Disagreement"
 ABLATIONS = {NO_DISAGREEMENT: SOURCES, **{
     f"Trio Without {label}": tuple(s for s in SOURCES if s != sources[0])
     for label, sources in PRIMARY.items() if len(sources) == 1
 }}
-
-
-def slug(text):
-    return text.lower().replace(" ", "_")
 
 
 def as_mass(draws, ids, settings):

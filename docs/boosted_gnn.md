@@ -1,5 +1,7 @@
 # Boosted GNN
 
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
 Boosted GNN forecasts the official Central Park settlement-day maximum on the IFS Single Runs benchmark calendar. Crazy 8 pools the archived calibrated XGBoost residual and standalone Static GNN PMFs using the fixed eight-hour smoothstep. The hybrid uses the Static GNN architecture and provides a frozen-encoder control with the same early fit period as the connected variants.
 
 ```mermaid
@@ -36,7 +38,7 @@ python -m chronokalshi.forecast.boosted_gnn_inference --day 2026-10-18 --issue 2
 
 The training command writes a separate bundle under `data/forecast/boosted_gnn_max`. Use `--lake`, `--benchmark`, `--output` and `--config` to select alternate local paths. The completed bundle includes encoder weights and normalization, native XGBoost tree files, feature order, fitted weight parameters, and copies of the two benchmark checkpoints for unified replay. The source benchmark forecasts supply the historical comparison. Replay applies the benchmark timing rules, excludes retrospective IFS issues by default, and accepts `--hindcast` for research replay. It returns PMFs on the ordered integer support with tail categories. An unavailable standalone forecast returns `null`.
 
-[Evaluation notebook](../boosted_gnn_evaluation.ipynb) reads the report tables and defaults to the operational-era comparison with both original constituent forecasts. `BOOSTED_GNN_RUN` selects another bundle. The report also includes the full replay and a fallback comparison. Benchmark PMFs and configuration stay in their original directories.
+[Evaluation notebook](../archive/notebooks/boosted_gnn_evaluation.ipynb) reads the report tables and defaults to the operational-era comparison with both original constituent forecasts. `BOOSTED_GNN_RUN` selects another bundle. The report also includes the full replay and a fallback comparison. Benchmark PMFs and configuration stay in their original directories.
 
 ## Training chronology
 

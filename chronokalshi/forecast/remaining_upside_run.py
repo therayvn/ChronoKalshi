@@ -1,55 +1,47 @@
-"""Train Remaining Upside experiments from the deterministic benchmark snapshot."""
+"""Train and evaluate point-in-time KNYC daily-high gradient boosting models."""
 
 import argparse
 import hashlib
 import json
 import logging
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
-import torch
 from filelock import FileLock
 from joblib import dump, load
 
-from ..store import atomic
-from . import full_gnn, remaining_upside_graph as graph, remaining_upside_trees as trees
-from .boosted_gnn import SMOOTH
-from .boosted_gnn_run import DEFAULT_BENCHMARK
-from .clock_blend import pool_pair
-from .deterministic_evaluation import archived
-from .deterministic_features import TrioDisagreement
-from .deterministic_models import PRIMARY, attribution_ids, slug
-from .deterministic_nwp import SOURCES, Provider, prepare_runs
-from .deterministic_run import (
-    DEFAULT_OUTPUT as DETERMINISTIC, STATION_FEED_POINTER, json_write, observation_files, time_range,
-)
-from .extended_metrics import KEY
-from .gnn_explainability import signature
-from ..temperature import HIGH_COLUMNS, floor_argument, running_high
 from ..features import read_observations
+from ..store import atomic
+from ..temperature import HIGH_COLUMNS, floor_argument, running_high
+from . import remaining_upside_trees as trees
+from .artifacts import json_write, signature, station_registry, write
 from .data import forecast_station_reports
-from .ifs_run import station_registry
-from .remaining_upside import OBJECTIVES, UPSIDE, calibrate, fit_calibration, targets
-from .remaining_upside_features import forward_features, historical_warming, observation_features, tree_columns
-from .run import write
+from .deterministic_nwp import SOURCES, Provider, prepare_runs
+from .deterministic_run import DEFAULT_OUTPUT as DETERMINISTIC, STATION_FEED_POINTER, observation_files, time_range
+from .extended_metrics import KEY
+from .model_registry import DEFAULT_METHODS, PRIMARY, ROLES, slug
+from .remaining_upside import UPSIDE, calibrate, fit_calibration, targets
+from .remaining_upside_features import (
+    forward_features, historical_warming, observation_features, station_high, tree_columns,
+)
+from .settlement_scores import support
 
 LOG = logging.getLogger(__name__)
-DEFAULT_OUTPUT = "forecast/remaining_upside"
+DEFAULT_OUTPUT = "forecast/running_high"
 SPLITS = ("train", "validation", "test")
-GRAPH = ("static_gnn", "full_gnn")
+ABLATIONS = ("legacy", "unconditioned", "no_disagreement")
 
 
 def read_pointer(root, filename="latest.json"):
     return root / json.loads((root / filename).read_text(encoding="utf-8"))["run"]
 
 
-def calendar(lake, frame, settings):
+def calendar(frame, settings):
     known = frame[["KNYC__temp_f", "observed_extreme", "actual"]].notna().all(axis=1).to_numpy()
-    frozen, _ = archived(lake, frame, settings)
-    frozen_test = np.isin(np.arange(len(frame)), frozen) | frame.split.ne("test").to_numpy()
     available = {source: frame[f"{source}_available"].to_numpy(dtype=bool) for source in SOURCES}
-    base = [known & frozen_test & frame.split.eq(split).to_numpy() for split in SPLITS]
+    base = [known & frame.split.eq(split).to_numpy() for split in SPLITS]
     common = np.logical_and.reduce(list(available.values()))
     minima = [settings[f"minimum_{part}_days"] for part in ("training", "validation", "test")]
     ready = all(frame.day[mask & common].nunique() >= required
@@ -93,7 +85,7 @@ def source_runs(lake, benchmark, frame, definitions, settings, sources):
 
 def write_targets(output, frame):
     columns = [*KEY, "split", "observation_cutoff_utc", "label_at", "actual", "KNYC__temp_f", "observed_extreme",
-               *(column for column in HIGH_COLUMNS if column in frame)]
+               "running_high_observed_f", *HIGH_COLUMNS]
     table = frame[columns].assign(target_latest_f=targets(frame, "latest"), target_high_f=targets(frame, "high"))
     write(output, "targets", table)
 
@@ -111,13 +103,20 @@ def prepare(lake, benchmark, output, definitions, settings):
     anchors = pd.read_parquet(benchmark / "prepared.parquet", columns=[*KEY, "KNYC__temp_f"])
     pd.testing.assert_frame_equal(schedule[KEY], anchors[KEY])
     schedule["KNYC__temp_f"] = anchors["KNYC__temp_f"]
-    if HIGH_COLUMNS[0] not in schedule:
-        first = schedule.start_at.min() - pd.Timedelta(minutes=4)
-        raw = read_observations(lake, ["KNYC"], first, schedule.end_at.max(), ["temp_f"])
-        schedule = schedule.join(running_high(forecast_station_reports(raw, "KNYC", settings), schedule,
-                                              cutoff="observation_cutoff_utc"))
-        schedule["observed_extreme"] = schedule[HIGH_COLUMNS[0]]
-    cohorts, audit = calendar(lake, schedule, settings)
+    first = schedule.start_at.min() - pd.Timedelta(minutes=4)
+    raw = read_observations(lake, ["KNYC"], first, schedule.end_at.max(), ["temp_f"])
+    reports = forecast_station_reports(raw, "KNYC", settings)
+    schedule = schedule.drop(columns=list(HIGH_COLUMNS), errors="ignore")
+    schedule = schedule.join(running_high(reports, schedule, cutoff="observation_cutoff_utc"))
+    schedule["running_high_observed_f"], _ = station_high(reports, schedule)
+    schedule["observed_extreme"] = schedule[HIGH_COLUMNS[0]]
+    history = historical_warming(schedule)
+    legacy_history = historical_warming(schedule.assign(observed_extreme=schedule.running_high_observed_f))
+    history = pd.concat([history, legacy_history.add_prefix("legacy_")], axis=1)
+    write(output, "issue_history", schedule[[*KEY, "stage", "minutes_left", "season", "regime", "actual", "label_at",
+                                             "observed_extreme", "running_high_observed_f",
+                                             *(f"raw_{source}" for source in SOURCES)]])
+    cohorts, audit = calendar(schedule, settings)
     write(output, "coverage", audit)
     if not cohorts:
         return pd.DataFrame(), geo
@@ -136,7 +135,7 @@ def prepare(lake, benchmark, output, definitions, settings):
     for label, mask in cohorts.items():
         frame[f"use_{slug(label)}"] = mask[keep]
     obs, diagnostics = observation_features(lake, frame, geo, settings)
-    history = historical_warming(schedule).loc[keep].reset_index(drop=True)
+    history = history.loc[keep].reset_index(drop=True)
     frame = pd.concat([frame, obs, diagnostics, history], axis=1)
     pressure = frame.KNYC__pressure_change_180
     change = frame.KNYC__temp_change_180
@@ -155,12 +154,18 @@ def prepare(lake, benchmark, output, definitions, settings):
 def partitions(frame):
     train, validation, test = [np.flatnonzero(frame.split.eq(split)) for split in SPLITS]
     days = frame.day.iloc[validation].sort_values().unique()
+    if len(days) < 2:
+        raise ValueError("Separate chronological selection and calibration windows are required")
     split = days[len(days) // 2]
     selection = validation[frame.day.iloc[validation].lt(split)]
     calibration = validation[frame.day.iloc[validation].ge(split)]
     first_calibration = frame.issue_at.iloc[calibration].min()
     selection = selection[frame.label_at.iloc[selection].lt(first_calibration)]
-    if not len(selection) or not len(calibration):
+    if len(selection):
+        train = train[frame.label_at.iloc[train].le(frame.issue_at.iloc[selection].min())]
+    if len(test):
+        calibration = calibration[frame.label_at.iloc[calibration].le(frame.issue_at.iloc[test].min())]
+    if not len(train) or not len(selection) or not len(calibration):
         raise ValueError("Separate chronological selection and calibration windows are required")
     return train, selection, calibration, test
 
@@ -178,154 +183,136 @@ def already_saved(output, name):
     return path.with_suffix(".parquet").exists() and path.with_suffix(".json").exists()
 
 
-def publish(output, name, forecast, rows, settings, metadata):
-    high = rows.observed_extreme.to_numpy()
-    if (forecast.draws < floor_argument(rows, "max")[:, None]).any():
+def publish(output, name, forecast, rows, settings, metadata, *, verify_floor=True, reference_high=None):
+    high = rows.observed_extreme if reference_high is None else reference_high
+    if verify_floor and (forecast.draws < floor_argument(rows, "max")[:, None]).any():
         raise ValueError("Reconstruction assigned temperature below the precision-aware floor")
-    save_prediction(output, name, rows, forecast.mass(settings), forecast.exceed(high), metadata)
+    mass = forecast.mass(settings)
+    exceed = (mass * (support(settings) > high.to_numpy()[:, None])).sum(axis=1)
+    save_prediction(output, name, rows, mass, exceed, metadata)
 
 
-def fit_trees(output, label, frame, sources, settings, ids, methods, engines):
+def legacy_features(frame):
+    """Replace the full high-derived feature path with the reported maximum for a matched ablation."""
+    reported = frame.running_high_observed_f
+    change = reported - frame.observed_extreme
+    overrides = {"observed_extreme": reported, "KNYC__daily_high": reported,
+                 "KNYC__deficit": reported - frame["KNYC__temp_f"],
+                 "KNYC__hours_since_peak": frame.running_high_observed_age_hours}
+    overrides.update({key: frame[key] - change for key in frame if key.endswith("__KNYC_remain_rise_from_high")})
+    overrides.update({key.removeprefix("legacy_"): frame[key] for key in frame if key.startswith("legacy_warming_")})
+    overrides.update({key: reported if key != HIGH_COLUMNS[4] else 0. for key in (*HIGH_COLUMNS[1:3], HIGH_COLUMNS[4])})
+    return frame.assign(**overrides)
+
+
+def fit_trees(output, label, frame, sources, settings, ids, methods, engines, ablations):
     train, selection, calibration, test = ids
-    columns = tree_columns(frame, settings["station_ids"], sources)
-    data = frame[columns].astype("float32")
-    fitted_columns = data.iloc[train].nunique(dropna=False).gt(1)
-    data = data.loc[:, fitted_columns]
-    sample = attribution_ids(frame, test, settings)
-    for engine in engines:
-        event_model = None
-        for objective in OBJECTIVES:
-            point_path = output / "models" / f"{slug(label)}_{engine}_{objective}_point.joblib"
-            point_model = load(point_path)["center"] if point_path.is_file() else None
-            enabled = (("point",) if objective not in UPSIDE else
-                       tuple(key for key in methods if key != "zero_inflated" or objective == "high"))
-            for method in enabled:
-                name = "_".join((slug(label), engine, objective, method))
-                path = output / "models" / f"{name}.joblib"
-                saved = load(path) if path.is_file() else None
-                if saved and method in ("quantile", "hurdle") and tuple(saved.get("levels", ())) != trees.TREE_QUANTILES:
-                    saved = None
-                if saved and already_saved(output, name):
-                    point_model = saved.get("center", point_model) if method == "point" else point_model
-                    event_model = saved.get("event", event_model)
-                    continue
-                if saved is None:
-                    LOG.info("Fitting %s", name)
-                    saved = trees.fit(engine, objective, method, data.iloc[train], frame.iloc[train], sources,
-                                      settings, point=point_model, event_model=event_model)
-                    saved.update(name=name)
+    primary = {objective: tuple(methods) for objective in UPSIDE} if methods else DEFAULT_METHODS.copy()
+    if not methods and label == "Trio":
+        primary["high"] += ("point", "quantile")
+    variants = [
+        ("unconditioned", frame, {"direct": ("point",), "residual": ("point",)}),
+        ("corrected", frame, primary),
+    ]
+    controls = {"latest": ("point",), "high": ("hurdle",)}
+    if "unconditioned" in ablations:
+        variants.append(("corrected", frame, {"direct": ("point",)}))
+    if "legacy" in ablations:
+        variants.append(("legacy", legacy_features(frame), controls))
+    if "no_disagreement" in ablations and label == "Trio":
+        variants.append(("no_disagreement", frame, controls))
+    for variant, features, objectives in variants:
+        columns = tree_columns(features, settings["station_ids"], sources,
+                               "corrected" if variant == "no_disagreement" else variant)
+        if variant == "no_disagreement":
+            columns = [key for key in columns if not key.startswith("nwp__dis__")]
+        columns = features.iloc[train][columns].nunique(dropna=False).loc[lambda count: count.gt(1)].index
+        data = features[columns].astype("float32")
+        for engine in engines:
+            event_model = None
+            for objective, requested in objectives.items():
+                point_model = None
+                for method in requested:
+                    if method == "zero_inflated" and objective != "high":
+                        continue
+                    name = "_".join((slug(label), engine, objective, method))
+                    if variant not in ("unconditioned", "corrected") or objective == "direct" and variant == "corrected":
+                        name += "_" + variant
+                    path = output / "models" / f"{name}.joblib"
+                    saved = load(path) if path.is_file() else None
+                    if saved is None:
+                        LOG.info("Fitting %s", name)
+                        started = perf_counter()
+                        saved = trees.fit(engine, objective, method, data.iloc[train], features.iloc[train], sources,
+                                          settings, variant="corrected" if variant == "no_disagreement" else variant,
+                                          point=point_model, event_model=event_model)
+                        saved.update(name=name, benchmark_variant=variant, settings=settings)
+                        if method == "point":
+                            trees.fit_point_spread(saved, data.iloc[selection], features.iloc[selection], settings)
+                        rows = features.iloc[calibration]
+                        pred = trees.predict(saved, rows, settings, x=data.iloc[calibration])
+                        saved["calibration"] = fit_calibration(pred, rows, settings["seed"])
+                        saved["training_seconds"] = perf_counter() - started
+                        atomic(path, lambda stage: dump(saved, stage, compress=2))
                     if method == "point":
-                        trees.fit_point_spread(saved, data.iloc[selection], frame.iloc[selection], settings)
-                    rows = frame.iloc[calibration]
-                    pred = trees.predict(saved, rows, settings, x=data.iloc[calibration])
-                    saved["calibration"] = fit_calibration(pred, rows, settings["seed"])
-                    atomic(path, lambda stage: dump(saved, stage, compress=2))
-                if method == "point":
-                    point_model = saved["center"]
-                event_model = saved.get("event", event_model)
-                rows = frame.iloc[test]
-                pred = trees.predict(saved, rows, settings, x=data.iloc[test])
-                pred = calibrate(pred, rows, saved["calibration"])
-                if method == "point" and len(sample):
-                    shap, sensitivity = trees.explanations(saved, data.iloc[sample], frame.iloc[sample],
-                                                           data.iloc[train], settings)
-                    write(output / "explanations", f"{name}_shap", shap)
-                    if not sensitivity.empty:
-                        write(output / "explanations", f"{name}_sensitivity", sensitivity)
-                metadata = dict(configuration=label, architecture=engine, objective=objective, method=method)
-                if "levels" in saved:
-                    metadata["levels"] = list(saved["levels"])
-                publish(output, name, pred, rows, settings, metadata)
+                        point_model = saved["center"]
+                    event_model = saved.get("event", event_model)
+                    if already_saved(output, name):
+                        continue
+                    rows = features.iloc[test]
+                    started = perf_counter()
+                    pred = trees.predict(saved, rows, settings, x=data.iloc[test])
+                    fitted = calibrate(pred, rows, saved["calibration"])
+                    seconds = perf_counter() - started
+                    sample = rows.iloc[np.linspace(0, len(rows) - 1, min(len(rows), 24), dtype=int)]
+                    latency = []
+                    for index in sample.index:
+                        start = perf_counter()
+                        single = sample.loc[[index]]
+                        calibrate(trees.predict(saved, single, settings), single, saved["calibration"]).mass(settings)
+                        latency.append(1000 * (perf_counter() - start))
+                    role = ROLES[objective] if variant == "corrected" else "benchmark"
+                    metadata = dict(configuration=label, architecture=engine, objective=objective, method=method,
+                                    role=role, variant=variant, training_seconds=saved["training_seconds"],
+                                    batch_ms_per_issue=1000 * seconds / len(rows),
+                                    single_issue_p50_ms=float(np.median(latency)),
+                                    single_issue_p95_ms=float(np.percentile(latency, 95)))
+                    for suffix, forecast, calibrated in (("", fitted, True), ("_uncalibrated", pred, False)):
+                        publish(output, name + suffix, forecast, rows, settings,
+                                metadata | {"calibrated": calibrated, "role": role if calibrated else "benchmark"},
+                                verify_floor=variant != "unconditioned",
+                                reference_high=frame.observed_extreme.iloc[test])
 
 
-def fit_graphs(lake, benchmark, output, label, frame, sources, geo, definitions, settings, ids, kinds):
-    todo = {kind: [objective for objective in ("direct", *UPSIDE)
-                   if not already_saved(output, f"{slug(label)}_{kind}_{objective}")] for kind in kinds}
-    if not any(todo.values()):
-        return
-    train, selection, calibration, test = ids
-    config = definitions["full_gnn"]
-    fit = full_gnn.training_ids(frame, train, config["training_stride"])
-    use = np.unique(np.concatenate([fit, selection, calibration, test]))
-    edges = pd.read_parquet(lake / "metadata/edges.parquet")
-    runs = source_runs(lake, benchmark, frame, definitions, settings, sources)
-    provider = TrioDisagreement(runs) if label == "Trio" else Provider(runs, sources)
-    inputs = graph.GraphInputs(frame, provider, sources, settings)
-    size = config["batch_size"]
-    for kind, objectives in todo.items():
-        if not objectives:
-            continue
-        LOG.info("Preparing %s graph inputs for %s", kind, label)
-        features = inputs.prepare(kind, fit, use, size)
-        for objective in objectives:
-            name = f"{slug(label)}_{kind}_{objective}"
-            path = output / "models" / f"{name}.pt"
-            model, saved = graph.fit(features, geo, edges, fit, selection, objective, config, path)
-            rows = frame.iloc[calibration]
-            pred = graph.predict(model, features, saved, calibration, size)
-            saved["calibration"] = fit_calibration(pred, rows, settings["seed"])
-            atomic(path, lambda stage: torch.save(saved, stage))
-            rows = frame.iloc[test]
-            pred = calibrate(graph.predict(model, features, saved, test, size), rows, saved["calibration"])
-            attribution = graph.explanations(model, features, saved, test, size, name)
-            if not attribution.empty:
-                write(output / "explanations", f"{name}_stations", attribution)
-            publish(output, name, pred, rows, settings, dict(configuration=label, architecture=kind,
-                                                            objective=objective, method="quantile"))
-        del features
+def run(lake, root, benchmark, phase, configurations, methods, families, *, resume=False, ablations=(), retrospective=False):
+    if phase == "report":
+        from .consolidated_evaluation import report
 
-
-def blend(output, label, rows):
-    prefix = slug(label)
-    weight = SMOOTH.gnn_weight(rows.hour)
-    for objective in ("residual", *UPSIDE):
-        static_objective = "direct" if objective == "residual" else objective
-        left = f"{prefix}_xgboost_{objective}_point"
-        right = f"{prefix}_static_gnn_{static_objective}"
-        if not all(already_saved(output, part) for part in (left, right)):
-            continue
-        parts = [pd.read_parquet(output / "predictions" / f"{part}.parquet") for part in (left, right)]
-        for part in parts:
-            pd.testing.assert_frame_equal(part[KEY], rows[KEY].reset_index(drop=True))
-        mass = pool_pair(*(np.stack(part.pmf) for part in parts), weight)
-        exceed = (1 - weight) * parts[0].p_exceed + weight * parts[1].p_exceed
-        save_prediction(output, f"{prefix}_crazy_8_{objective}", rows, mass, exceed,
-                        dict(configuration=label, architecture="crazy_8", objective=objective, method="blend",
-                             blend_hours_et=[SMOOTH.start, SMOOTH.end], components=[left, right]))
-
-
-def run(lake, root, benchmark, phase, configurations, methods, families, *, resume=False,
-        integrate_running_high_uncertainty=False):
+        output = read_pointer(root)
+        with FileLock(output / "workflow.lock"):
+            return report(lake, output, retrospective=retrospective)
     manifest = json.loads((benchmark / "configuration.json").read_text(encoding="utf-8"))
     definitions, settings = manifest["definitions"], manifest["settings"]
-    if integrate_running_high_uncertainty:
-        settings["integrate_running_high_uncertainty"] = True
+    settings.update(integrate_running_high_uncertainty=True, running_high_version="celsius-metar")
+    settings.pop("legacy_running_high", None)
+    definitions.pop("full_gnn", None)
     root.mkdir(parents=True, exist_ok=True)
-    torch.set_num_threads(settings["threads"])
     files = [benchmark / f"{name}.parquet" for name in ("prepared", "schedule")]
-    files += [lake / DEFAULT_BENCHMARK / "schedule.parquet", *observation_files(lake, settings)]
+    files += [*observation_files(lake, settings), benchmark / "point_in_time_audit.parquet"]
     code = sorted(Path(__file__).parent.glob("remaining_upside*.py"))
     stamp = signature(files + [Path(__file__).parents[1] / "temperature.py"]
                       + [path for path in code if path.stem != "remaining_upside_evaluation"])
     run_id = hashlib.sha256(repr((benchmark.resolve(), manifest, stamp)).encode()).hexdigest()[:16]
-    output = read_pointer(root) if phase == "report" else root / "runs" / run_id
-    if (resume and (output / "configuration.json").is_file()) or phase == "report":
+    output = root / "runs" / run_id
+    if resume and (output / "configuration.json").is_file():
         existing = json.loads((output / "configuration.json").read_text(encoding="utf-8"))
-        if phase == "report" and existing["settings"].get("integrate_running_high_uncertainty"):
-            settings["integrate_running_high_uncertainty"] = True
         if existing != manifest | {"benchmark": str(benchmark.resolve())}:
             raise ValueError("The existing run was prepared from a different deterministic snapshot")
     output.mkdir(parents=True, exist_ok=True)
     (output / "models").mkdir(exist_ok=True)
     with FileLock(output / "workflow.lock"):
-        if phase == "report":
-            from .remaining_upside_evaluation import report
-
-            report(lake, output, settings)
-            return output
         json_write(output / "configuration.json", manifest | {"benchmark": str(benchmark.resolve())})
-        frame, geo = prepare(lake, benchmark, output, definitions, settings)
-        json_write(root / "latest.json", {"run": output.relative_to(root).as_posix()})
+        frame, _ = prepare(lake, benchmark, output, definitions, settings)
         if phase != "prepare" and not frame.empty:
             for label in configurations:
                 flag = f"use_{slug(label)}"
@@ -335,16 +322,15 @@ def run(lake, root, benchmark, phase, configurations, methods, families, *, resu
                 local = frame.loc[frame[flag]].reset_index(drop=True)
                 sources, ids = PRIMARY[label], partitions(local)
                 engines = tuple(engine for engine in trees.ENGINES if engine in families)
-                kinds = tuple(kind for kind in GRAPH if kind in families)
-                if engines:
-                    fit_trees(output, label, local, sources, settings, ids, methods, engines)
-                if kinds:
-                    fit_graphs(lake, benchmark, output, label, local, sources, geo, definitions, settings, ids, kinds)
-                blend(output, label, local.iloc[ids[-1]])
+                fit_trees(output, label, local, sources, settings, ids, methods, engines, ablations)
+        if phase != "prepare":
+            if not any((output / "predictions").glob("*.json")):
+                raise ValueError(f"No forecasts were fitted. Inspect {output / 'coverage.parquet'} for eligible dates.")
+            json_write(root / "latest.json", {"run": output.relative_to(root).as_posix()})
         if phase == "all":
-            from .remaining_upside_evaluation import report
+            from .consolidated_evaluation import report
 
-            report(lake, output, settings)
+            report(lake, output, settings, retrospective=retrospective)
     return output
 
 
@@ -356,22 +342,25 @@ def main(argv=None):
     parser.add_argument("--phase", choices=("prepare", "train", "report", "all"), default="all")
     parser.add_argument("--configuration", action="append", choices=tuple(PRIMARY))
     parser.add_argument("--method", action="append", choices=trees.METHODS)
-    parser.add_argument("--family", action="append", choices=(*trees.ENGINES, *GRAPH))
+    parser.add_argument("--family", action="append", choices=trees.ENGINES)
     parser.add_argument("--resume", action="store_true", help="Resume the run for these inputs and settings")
-    parser.add_argument("--integrate-running-high-uncertainty", action="store_true",
-                        help="Mix compatible ASOS highs in quantile and continuous tree forecasts")
+    parser.add_argument("--retrospective", action="store_true", help="Score the frozen retirement archives")
+    parser.add_argument("--ablation", action="append", choices=ABLATIONS,
+                        help="Run a matched feature, conditioning or NWP disagreement control")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = args.output or args.lake / DEFAULT_OUTPUT
-    if (args.resume or args.phase == "report") and not args.benchmark:
+    if args.resume and args.benchmark is None and (root / "latest.json").is_file():
         args.benchmark = Path(json.loads((read_pointer(root) / "configuration.json").read_text())["benchmark"])
-    if args.benchmark is None and not (args.lake / DETERMINISTIC / STATION_FEED_POINTER).is_file():
+    if (args.phase != "report" and args.benchmark is None
+            and not (args.lake / DETERMINISTIC / STATION_FEED_POINTER).is_file()):
         parser.error("prepare a station-feed snapshot with deterministic_run --phase prepare "
                      "--station-feed-delay-minutes 2, or pass --benchmark explicitly")
-    benchmark = args.benchmark or read_pointer(args.lake / DETERMINISTIC, STATION_FEED_POINTER)
+    benchmark = None if args.phase == "report" else (
+        args.benchmark or read_pointer(args.lake / DETERMINISTIC, STATION_FEED_POINTER))
     result = run(args.lake, root, benchmark, args.phase, args.configuration or tuple(PRIMARY),
-                 args.method or trees.METHODS, args.family or (*trees.ENGINES, *GRAPH), resume=args.resume,
-                 integrate_running_high_uncertainty=args.integrate_running_high_uncertainty)
+                 args.method, args.family or trees.ENGINES, resume=args.resume,
+                 ablations=args.ablation or (), retrospective=args.retrospective)
     print(result.resolve())
 
 

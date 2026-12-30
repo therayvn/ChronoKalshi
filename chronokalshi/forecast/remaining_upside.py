@@ -30,11 +30,14 @@ def targets(frame, objective, sources=()):
     return frame.actual.to_numpy(dtype=float) - offsets(frame, objective, sources)
 
 
-def reconstruct(draws, frame, objective, sources=(), *, positive=False):
+def reconstruct(draws, frame, objective, sources=(), *, positive=False, conditioned=True):
     """Add the anchor and enforce the physical floor before settlement rounding."""
     high = frame.observed_extreme.to_numpy(dtype=float)
-    floor = np.nextafter(high, np.inf) if positive else floor_argument(frame, "max")
     daily_high = np.asarray(draws) + offsets(frame, objective, sources)[:, None]
+    if not conditioned:
+        return daily_high
+    # Exceedance is an event on the whole-Fahrenheit settlement grid.
+    floor = np.floor(high) + .5 if positive else floor_argument(frame, "max")
     return np.where(np.isfinite(floor[:, None]), np.maximum(daily_high, floor[:, None]), daily_high)
 
 
@@ -78,6 +81,12 @@ class Forecast:
 
     def exceed(self, high):
         return (self.weights * (self.draws > np.asarray(high)[:, None])).sum(axis=1)
+
+    def integrate_bounds(self, rows):
+        draws = integrate_high_uncertainty(self.draws, rows)
+        weights = np.concatenate([self.weights, self.weights], axis=1) / 2
+        order = np.argsort(draws, axis=1, kind="stable")
+        return Forecast(np.take_along_axis(draws, order, axis=1), np.take_along_axis(weights, order, axis=1))
 
 
 def from_quantiles(q, rows, objective, sources, settings):

@@ -1,16 +1,18 @@
 # Crazy 8 probability research
 
-The experiment compares integer temperature forecasting with listed settlement forecasting for Central Park. [The Plotly evaluation notebook](../16_crazy8_probability_evaluation.ipynb) reads the trained run from the local data lake.
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
+The experiment compares integer temperature forecasting with listed settlement forecasting for Central Park. [The Plotly evaluation notebook](../archive/notebooks/16_crazy8_probability_evaluation.ipynb) reads the trained run from the local data lake.
 
 ## Reproduce the run
 
 ```powershell
 .venv/Scripts/python.exe -m chronokalshi.forecast.crazy8_pmf_run
-.venv/Scripts/python.exe scripts/build_crazy8_pmf_notebook.py
+.venv/Scripts/python.exe archive/notebooks/build_crazy8_pmf_notebook.py
 .venv/Scripts/python.exe -m unittest discover -s tests -p test_crazy8_pmf.py -v
 ```
 
-The command uses the existing observation cache, normalized NWS CLI and IFS HRES data, frozen forecasts from `ifs_hres_single_run_max`, and the audited contract and hourly price tables from `kalshi_market_evaluation`. Run notebook 15 to create the latter if they are absent from the lake. [Weather baseline guide](ifs_forecast.md) · [Kalshi evaluation notebook](../15_kalshi_daily_high_evaluation.ipynb)
+The command uses the existing observation cache, normalized NWS CLI and IFS HRES data, frozen forecasts from `ifs_hres_single_run_max`, and the audited contract and hourly price tables from `kalshi_market_evaluation`. Run notebook 15 to create the latter if they are absent from the lake. [Weather baseline guide](ifs_forecast.md) · [Kalshi evaluation notebook](../archive/notebooks/15_kalshi_daily_high_evaluation.ipynb)
 
 Each weather fold saves its XGBoost weights and feature order, its static GNN weights and feature transforms, and its frozen issue predictions. The last fold's weights are under `data/forecast/crazy8_pmf/models/2026-09-01/`. Each settlement fold adds a differentiable calibration checkpoint. The model directory also contains the residual and completion checkpoints. The run saves selected hyperparameters, forecasts, fold timing checks, market coverage, and comparison tables as JSON or Parquet. `--phase prepare` caches weather inputs. `--phase weather` fits the categorical weather components. The default runs the full comparison and reuses completed weather folds. Use a new `--output` with a changed `--config`.
 

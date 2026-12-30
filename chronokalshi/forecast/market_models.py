@@ -408,7 +408,33 @@ def _nwp_controls(lake, hours):
                        "Historical products are diagnostic. Initialized HRRR/GFS use availability lags of 3h/6h.")
 
 
-def forecasts(lake, hours, *, replay_boosted=True, nwp_controls=True):
+def forecasts(lake, hours, *, replay_boosted=False, nwp_controls=False, historical=False):
+    if not historical:
+        from .remaining_upside_run import DEFAULT_OUTPUT, read_pointer
+
+        folder = Path(lake) / DEFAULT_OUTPUT
+        if not (folder / "latest.json").is_file():
+            return
+        run = read_pointer(folder)
+        settings = _config(run)["settings"]
+        grid = _support(settings)
+        from .model_registry import PRIMARY
+
+        prepared = pd.read_parquet(run / "prepared.parquet", columns=[*KEY, "ifs_basis", "hrrr_basis", "nbm_basis"],
+                                   filters=[("split", "==", "test")])
+        for path in sorted((run / "predictions").glob("*.json")):
+            info = json.loads(path.read_text(encoding="utf-8"))
+            if info["role"] != "primary":
+                continue
+            predictions = pd.read_parquet(path.with_suffix(".parquet"))
+            predictions = predictions.merge(prepared, on=KEY, validate="one_to_one")
+            sources = PRIMARY[info["configuration"]]
+            status = np.where(predictions[[f"{source}_basis" for source in sources]].eq("retrospective").any(axis=1),
+                              HINDSIGHT, ESTIMATED)
+            rows = predictions[KEY].assign(support=[grid] * len(predictions), mass=predictions.pmf)
+            yield Forecast(path.stem, "Running high", _finish(rows, status=status), "settlement PMF",
+                           "Corrected METAR running high gradient boosting.")
+        return
     root = Path(lake) / "forecast"
     used = {CRAZY8}
     if (root / IFS / "schedule.parquet").exists():

@@ -18,6 +18,7 @@ from .full_gnn_nwp import HistoricalForecast, Schema, fill_grid, partitions, rea
 from .gnn_explainability import archive_mass
 from .nwp import future_grid
 from .run import write
+from .settlement_scores import score, support
 
 LOG = logging.getLogger(__name__)
 ORIGINAL = "stgnn_stitched"
@@ -29,10 +30,6 @@ LABELS.update(stgnn_stitched="Original GNN", archived_pool="Original ensemble (a
               refit_full_replaces="Updated ensemble (Full GNN replaces original GNN)")
 
 
-def support(settings):
-    return np.arange(settings["outcome_min"] - 1, settings["outcome_max"] + 2)
-
-
 def mass_from_archive(table, settings):
     outcomes = support(settings)
     out = np.zeros((len(table), len(outcomes)), dtype="float32")
@@ -40,36 +37,6 @@ def mass_from_archive(table, settings):
         if isinstance(values, np.ndarray):
             out[i, values - outcomes[0]] = probabilities
     return out
-
-
-def score(rows, mass, settings, *, fractions=None):
-    grid = support(settings)
-    actual = rows.actual.to_numpy()
-    cdf = mass.cumsum(axis=1)
-    truth = actual[:, None] <= grid[:-1]
-    mean = mass @ grid
-    q50 = grid[(cdf < .5).sum(axis=1).clip(max=len(grid) - 1)]
-    result = rows.copy()
-    result["crps"] = ((cdf[:, :-1] - truth) ** 2).sum(axis=1)
-    result["error"] = q50 - actual
-    result["absolute_error"] = abs(q50 - actual)
-    result["square_error"] = (mean - actual) ** 2
-    result["mean_error"] = mean - actual
-    result["median"] = q50
-    result["mean"] = mean
-    result["std"] = np.sqrt((mass * (grid - mean[:, None]) ** 2).sum(axis=1))
-    result["entropy"] = -(mass * np.log(np.where(mass > 0, mass, 1))).sum(axis=1)
-    if fractions is not None:
-        at = (np.floor(actual + .5).astype(int) - grid[0]).clip(0, len(grid) - 1)
-        row = np.arange(len(at))
-        result["pit"] = (cdf[row, at] - (1 - fractions) * mass[row, at]).clip(0, 1)
-    for level in INTERVALS:
-        lo = grid[(cdf < (1 - level) / 2).sum(axis=1).clip(max=len(grid) - 1)]
-        hi = grid[(cdf < (1 + level) / 2).sum(axis=1).clip(max=len(grid) - 1)]
-        tag = round(level * 100)
-        result[f"covered_{tag}"] = (actual >= lo) & (actual <= hi)
-        result[f"width_{tag}"] = hi - lo
-    return result
 
 
 def summarize(scores, *group):

@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 
 from ..temperature import floor_argument
+from .artifacts import signature
 from . import blending, data, regimes, stitched
 from .distributions import constrain, quantile_samples, settlement_bins
 from .extended import cached
@@ -43,17 +44,6 @@ class Inputs:
     events: pd.DataFrame
     fit: np.ndarray
     calibration: np.ndarray
-
-
-def signature(paths):
-    """Fingerprint local inputs and source revisions without rehashing the data lake."""
-    from hashlib import sha256
-
-    digest = sha256()
-    for path in sorted(set(paths)):
-        stat = path.stat()
-        digest.update(repr((str(path.resolve()), stat.st_size, stat.st_mtime_ns)).encode())
-    return digest.hexdigest()[:16]
 
 
 def workspace(lake, run, cache):

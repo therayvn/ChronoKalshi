@@ -1,6 +1,5 @@
 """Train and evaluate the four Crazy 8 probability models from the local weather lake."""
 
-import argparse
 import json
 import logging
 from pathlib import Path
@@ -140,14 +139,7 @@ def run(root, output, config, phase):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--config", type=Path, default=Path("config/crazy8_pmf.toml"))
-    parser.add_argument("--phase", choices=["prepare", "weather", "all"], default="all")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run(args.lake, args.output or args.lake / "forecast/crazy8_pmf", tomllib.loads(args.config.read_text()), args.phase)
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 """Audit, train, and evaluate the Central Park IFS HRES single-run benchmark."""
 
-import argparse
 import json
 import logging
 from pathlib import Path
@@ -17,6 +16,7 @@ from ..ifs_archive import ARCHIVE_START, MODEL, TEMP
 from ..store import atomic
 from ..temperature import HIGH_COLUMNS
 from . import data, full_gnn
+from .data import observation_delay
 from .distributions import settlement_bins
 from .full_gnn_nwp import FIELDS, Schema
 from .gnn_explainability import signature
@@ -57,25 +57,6 @@ def archive_audit(lake, output, settings):
                            audit(rows, schema.stations, schema.fields), strict=True):
         write(output, name, table)
     return schema
-
-
-def observation_delay(frame, stations, settings):
-    """Replay the causal station state from an earlier scheduled cutoff."""
-    delay = settings["observation_delay_minutes"]
-    if delay <= 0 or delay % settings["issue_minutes"]:
-        raise ValueError("Observation delay must be a positive multiple of issuance cadence")
-    requests = frame.issue_at - pd.Timedelta(minutes=delay)
-    unique = frame.drop_duplicates("issue_at")
-    station_fields = [name for name in frame if name.partition("__")[0] in stations]
-    upstream = [*station_fields, "history"]
-    aligned = unique.set_index("issue_at")[upstream].reindex(requests).set_axis(frame.index)
-    empty_history = np.full(settings["context_steps"] * len(stations) * len(data.NODE), np.nan, dtype="float32")
-    aligned["history"] = [value if isinstance(value, np.ndarray) else empty_history for value in aligned.history]
-    high_columns = ["observed_extreme", *(name for name in HIGH_COLUMNS if name in frame)]
-    same_day = frame.set_index(KEY)[high_columns].reindex(pd.MultiIndex.from_arrays([frame.day, requests]))
-    aligned[high_columns] = same_day.set_axis(frame.index)
-    aligned["observation_cutoff_utc"] = requests
-    return pd.concat([frame.drop(columns=[*upstream, *high_columns]), aligned], axis=1)
 
 
 def prepare(lake, settings, schema):
@@ -210,14 +191,9 @@ def run(lake, output, settings, config, phase):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--config", type=Path, default=Path("config/ifs_forecast.toml"))
-    parser.add_argument("--phase", choices=["audit", "gnn", "older", "report", "all"], default="all")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run(args.lake, args.output or args.lake / "forecast/ifs_hres_single_run_max", *settings_from(args.config), args.phase)
+    from .remaining_upside_run import main as running_high_main
+
+    return running_high_main(argv)
 
 
 if __name__ == "__main__":

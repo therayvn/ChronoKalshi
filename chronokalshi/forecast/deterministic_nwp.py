@@ -13,7 +13,7 @@ from ..ifs_archive import EXTRA, TEMP, archive_paths
 from ..nbm import nwp as nbh
 from ..store import atomic
 from .full_gnn_nwp import FIELDS, HOUR, NATIVE_EXTRA_FIELDS, Schema, Trajectory, clock_features, partitions
-from .gnn_explainability import signature
+from .artifacts import signature
 
 SOURCES = ("ifs", "hrrr", "nbm")
 KEY = ["init_at", "valid_at", "station"]

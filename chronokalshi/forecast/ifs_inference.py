@@ -1,6 +1,5 @@
 """Replay a trained IFS HRES checkpoint at a scheduled Central Park cutoff."""
 
-import argparse
 import json
 from pathlib import Path
 from time import perf_counter
@@ -160,30 +159,9 @@ def apply_ensemble(manifest, checkpoint, probabilities):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", type=Path, default=Path("data/forecast/ifs_hres_single_run_max"))
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--day", required=True)
-    parser.add_argument("--issue", required=True)
-    parser.add_argument("--hindcast", action="store_true", help="Enable simulated release of retrospective runs")
-    args = parser.parse_args(argv)
-    settings = json.loads((args.run / "configuration.json").read_text())["settings"]
-    torch.set_num_threads(settings["threads"])
-    started = perf_counter()
-    frame, nodes, provider = point_in_time(args.lake, args.day, args.issue, settings, hindcast=args.hindcast)
-    feature_ms = 1000 * (perf_counter() - started)
-    started = perf_counter()
-    mass = checkpoint_mass(args.run, Path(args.model).stem, frame, nodes, provider, settings)
-    row = frame.iloc[0]
-    print(json.dumps({"day": args.day, "model": args.model, "issue_at": row.issue_at.isoformat(),
-                      "initialization_time_utc": row.initialization_time_utc.isoformat(),
-                      "available_time_utc": row.available_time_utc.isoformat(),
-                      "availability_basis": row.availability_basis,
-                      "observation_cutoff_utc": row.observation_cutoff_utc.isoformat(),
-                      "forward_knyc_leads": int(row.forward_knyc_leads), "feature_ms": feature_ms,
-                      "inference_ms": 1000 * (perf_counter() - started),
-                      "pmf": {int(k): float(v) for k, v in zip(support(settings), mass) if v > 0}}, indent=2))
+    from .running_high_inference import main as running_high_main
+
+    return running_high_main(argv)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 """Pretrain the temporal encoder on causal Central Park ASOS temperature sequences."""
 
-import argparse
 import logging
 from pathlib import Path
 from time import perf_counter
@@ -81,14 +80,8 @@ def pretrain(root, settings, artifact):
     LOG.info("Completed ASOS pretraining %s", meta)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--config", type=Path, default=Path("config/extended_forecast.toml"))
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO)
-    pretrain(args.lake, tomllib.loads(args.config.read_text())["experiment"], args.output)
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

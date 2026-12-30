@@ -1,5 +1,7 @@
 # Central Park IFS HRES forecast benchmark
 
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
 The experiment configuration is in [config/ifs_forecast.toml](../config/ifs_forecast.toml). The forecast CLI runs the archive audit first, then the Full GNN controls, the original and multi-hop GNNs, older NWP-conditioned models, and the evaluation. Chronos 3 Tiny supplies all foundation-model forecasts with frozen pretrained weights. Forecast calibration and ensemble weights are fitted separately. A repeat invocation can reuse checkpoints, predictions, and processed issue features in the selected output directory.
 
 ```powershell
@@ -8,7 +10,7 @@ python -m chronokalshi.forecast.ifs_run
 python -m chronokalshi.forecast.ifs_inference --model full_gnn --day 2026-10-18 --issue 2026-10-18T12:00:00-04:00
 ```
 
-The report reads artifacts from `data/forecast/ifs_hres_single_run_max`. Each model's parquet file under `predictions` has one row per settlement date and UTC issuance, with PMF entries in the integer support order. The support includes one tail bin at each end. `schedule.parquet` records run initialization and availability, first and last forward leads, station observation cutoff, and realized coverage. `point_in_time_audit.parquet` checks the information cutoffs and chronological split integrity. The [evaluation notebook](../11_ifs_single_run_evaluation.ipynb) reads these artifacts without fitting models.
+The report reads artifacts from `data/forecast/ifs_hres_single_run_max`. Each model's parquet file under `predictions` has one row per settlement date and UTC issuance, with PMF entries in the integer support order. The support includes one tail bin at each end. `schedule.parquet` records run initialization and availability, first and last forward leads, station observation cutoff, and realized coverage. `point_in_time_audit.parquet` checks the information cutoffs and chronological split integrity. The [evaluation notebook](../archive/notebooks/11_ifs_single_run_evaluation.ipynb) reads these artifacts without fitting models.
 
 ## Availability
 

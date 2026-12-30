@@ -6,10 +6,10 @@ from lightgbm import LGBMClassifier, LGBMRegressor
 from scipy.special import ndtri
 from xgboost import XGBClassifier, XGBRegressor
 
+from .model_registry import ENGINES
 from .models import tree_attributions
-from .remaining_upside import Forecast, calibrate, offsets, reconstruct, targets, with_uncertainty
+from .remaining_upside import Forecast, calibrate, offsets, reconstruct, targets
 
-ENGINES = ("xgboost", "lightgbm")
 METHODS = ("point", "quantile", "hurdle", "zero_inflated", "distributional")
 TREE_QUANTILES = (.025, .10, .25, .50, .75, .90, .975)
 
@@ -44,12 +44,12 @@ def quantiles(models, x):
     return np.column_stack([model.predict(x) for model in models])
 
 
-def fit(engine, objective, method, x, rows, sources, settings, *, point=None, event_model=None):
+def fit(engine, objective, method, x, rows, sources, settings, *, variant="corrected", point=None, event_model=None):
     y = targets(rows, objective, sources)
     high_upside = targets(rows, "high")
     positive = high_upside > 0
     saved = {"engine": engine, "method": method, "objective": objective, "sources": sources,
-             "columns": list(x.columns)}
+             "columns": list(x.columns), "variant": variant}
     if method in ("point", "distributional"):
         center = point if point is not None else estimator(engine, settings).fit(x, y)
         saved["center"] = center
@@ -113,9 +113,22 @@ def predict(saved, frame, settings, *, x=None):
         high = frame.observed_extreme.to_numpy()
         residuals = saved.get("nonexceed", np.zeros(1))
         nonexceed = reconstruct(np.broadcast_to(residuals, (len(frame), len(residuals))), frame, "high")
-        return Forecast.hurdle(reconstruct(draws, frame, objective, sources, positive=True),
-                               high, p_exceed, nonexceed=nonexceed)
-    return Forecast.uniform(with_uncertainty(reconstruct(draws, frame, objective, sources), frame, settings))
+        conditional = reconstruct(draws, frame, objective, sources, positive=True)
+        if saved.get("variant") == "legacy":
+            # The historical nominal floor can lie above the nonexceeding settlement cell.
+            threshold = high
+            conditional = np.maximum(conditional, np.nextafter(high, np.inf)[:, None])
+        else:
+            threshold = np.floor(high) + .5 - 1e-8
+            nonexceed = np.minimum(nonexceed, threshold[:, None])
+        forecast = Forecast.hurdle(conditional, threshold, p_exceed, nonexceed=nonexceed)
+    else:
+        forecast = Forecast.uniform(reconstruct(draws, frame, objective, sources,
+                                                conditioned=saved.get("variant") != "unconditioned"))
+    if (saved.get("variant") == "corrected" and settings.get("integrate_running_high_uncertainty", True)
+            and "running_high_upper_bound_f" in frame):
+        forecast = forecast.integrate_bounds(frame)
+    return forecast
 
 
 def predict_checkpoint(path, frame, settings):

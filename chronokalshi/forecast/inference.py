@@ -1,6 +1,5 @@
 """Load a trained daily-extreme model and forecast one archived or current cutoff."""
 
-import argparse
 import json
 from pathlib import Path
 from time import perf_counter
@@ -155,29 +154,8 @@ def predict_neural_batch(saved, frame, settings, *, future=None, batch_size=256,
     return quantiles
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", type=Path, default=Path("data/forecast/primary_max"))
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--day", required=True)
-    parser.add_argument("--issue", required=True)
-    parser.add_argument("--issue-minutes", type=int, choices=[1, 5, 15, 60])
-    args = parser.parse_args()
-    settings = json.loads((args.run / "manifest.json").read_text())["settings"]
-    if args.issue_minutes:
-        settings["issue_minutes"] = args.issue_minutes
-    path = args.run / "models" / args.model
-    frame, products, feature_ms = point_in_time(args.lake, args.day, args.issue, settings)
-    t0 = perf_counter()
-    point, dist = predict_artifact(path, frame, products, settings)
-    duration = (perf_counter() - t0) * 1000
-    outcomes, pmf = dist.pmf()
-    print(json.dumps(dict(model=path.stem, target=settings["target"], target_date=args.day,
-        issue_at=frame.issue_at.iat[-1].isoformat(), point=point, mean=dist.mean, median=dist.median,
-        std=dist.std, quantiles=dict(zip(settings["quantiles"], dist.quantiles(settings["quantiles"]))),
-        interval_90=dist.interval(.90).tolist(), pmf=dict(zip(outcomes.tolist(), pmf.tolist())),
-        feature_ms=feature_ms, inference_ms=duration), indent=2))
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

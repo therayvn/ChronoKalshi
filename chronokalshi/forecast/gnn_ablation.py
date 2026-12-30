@@ -1,6 +1,5 @@
 ﻿"""Controlled retraining on the benchmark calendar with cached per-variant test forecasts."""
 
-import argparse
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter
@@ -349,24 +348,8 @@ def retrain(inputs, settings, directory, *, epochs=3, stride=6, names=None):
     return output
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--run", type=Path)
-    parser.add_argument("--cache", type=Path)
-    parser.add_argument("--target", default="max", choices=("max", "min"))
-    parser.add_argument("--epochs", default=3, type=int)
-    parser.add_argument("--stride", default=6, type=int)
-    parser.add_argument("--only", nargs="+")
-    args = parser.parse_args()
-    if args.epochs < 1 or not 1 <= args.stride <= 24:
-        parser.error("Use at least one epoch and a stride between 1 and 24")
-    run = args.run or args.lake / "forecast" / f"extended_probabilistic_{args.target}"
-    cache = args.cache or args.lake / "forecast" / f"gnn_explainability_{args.target}"
-    directory, settings = workspace(args.lake, run, cache)
-    inputs = prepare(args.lake, run, directory, settings)
-    print(directory, flush=True)
-    retrain(inputs, settings, directory, epochs=args.epochs, stride=args.stride, names=args.only)
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

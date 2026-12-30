@@ -1,6 +1,5 @@
 """Small CPU LoRA experiment on KNYC temperature trajectories."""
 
-import argparse
 import json
 import logging
 from pathlib import Path
@@ -94,31 +93,8 @@ def run(root, destination, settings, checkpoint, steps, *, resolution_trial=Fals
         "pretrained_checkpoint": str(checkpoint)}, indent=2))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lake", type=Path, default=Path("data"))
-    parser.add_argument("--config", type=Path, default=Path("config/forecast.toml"))
-    parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--steps", type=int, default=12)
-    parser.add_argument("--compare-resolution", type=int, choices=[5, 15, 60],
-                        help="Run a zero-shot trajectory experiment at the chosen cadence, keeping hourly issuance")
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO)
-    settings = tomllib.loads(args.config.read_text())["experiment"]
-    model_path = args.lake / "forecast/hf/hub/models--amazon--chronos-2/snapshots"
-    discovered = sorted(p.parent for p in model_path.glob("*/model.safetensors"))
-    checkpoint = args.checkpoint or (discovered[-1] if discovered else None)
-    if checkpoint is None:
-        parser.error("Supply the local Chronos-2 checkpoint with --checkpoint")
-    name, steps = "finetune", args.steps
-    cadence = args.compare_resolution
-    if cadence:
-        settings.update(context_minutes=cadence, trajectory_minutes=cadence, context_steps=1440 // cadence)
-        name, steps = f"chronos_{cadence}min", 0
-    elif steps < 1:
-        parser.error("Supply a positive number of fine-tuning steps")
-    run(args.lake, args.lake / f"forecast/{name}_{settings['target']}", settings, checkpoint, steps,
-        resolution_trial=cadence is not None)
+def main(argv=None):
+    raise SystemExit("This forecast workflow is retired. See docs/running_high.md for training and replay.")
 
 
 if __name__ == "__main__":

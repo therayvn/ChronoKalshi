@@ -1,5 +1,7 @@
 # Full-year Central Park forecast benchmark
 
+> Historical experiment. See the [active running-high workflow](running_high.md) for current training and evaluation. The commands below refer to the archived source revision.
+
 The evaluation predicts the official post-window NWS CLINYC daily maximum. The same runner supports the minimum with the same calendar and a separate archive. The preceding day's first issue is 10 a.m. Eastern. The last cutoff is the observation-window close at 05:00 UTC on the next calendar day. Target day and UTC issuance uniquely identify a cutoff, including the fall clock change.
 
 | Partition | Target calendar | Use |
@@ -52,7 +54,7 @@ python -m pip install -e ".[forecast]"
 python -m chronokalshi nwp stitched --models hrrr gfs ifs ifs025 icon
 hf download amazon/chronos-3-tiny config.json model.safetensors --local-dir data/forecast/chronos3_tiny
 python -m chronokalshi.forecast.extended --resume
-python scripts/build_extended_evaluation.py --execute
+python archive/notebooks/build_extended_evaluation.py --execute
 ```
 
 Use `--target min` for minimum temperatures. The default extended suite is also available through `chronokalshi-forecast`. When refreshing the lake or changing model configuration, write a new run directory to keep its inputs consistent. The legacy experiments remain available with `--suite primary` and `--suite legacy-extended`.
