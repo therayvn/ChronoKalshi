@@ -8,15 +8,12 @@ from .extended_metrics import KEY
 from .market_history import MarketRules, midpoints
 
 
-def archived_market(root):
-    """Read the audited calendar and pre-close price provenance from notebook 15."""
+def archived_contracts(root):
+    """Read the audited settlement calendar and contract boundaries without price data."""
     directory = root / "forecast/kalshi_market_evaluation"
     events = pd.read_parquet(directory / "settlement_event_audit.parquet")
     contracts = pd.read_parquet(directory / "settlement_contract_audit.parquet", columns=[
         "event_ticker", "ticker", "created_time", "open_time", "close_time", "low", "high"])
-    prices = pd.read_parquet(directory / "hourly_contract_prices.parquet", columns=[
-        *KEY, "event_ticker", "ticker", "source", "candle_end_at", "trade_at",
-        "price_age", "spread", "stale", "raw_probability"])
     for field in ("created_time", "close_time", "open_time"):
         contracts[field] = utc(contracts[field])
     events = events.loc[events.eligible].copy()
@@ -24,6 +21,16 @@ def archived_market(root):
         raise ValueError("Eligible market target dates must be unique")
     for field in ("open_at", "close_at", "settlement_at", "actual_available_at"):
         events[field] = utc(events[field])
+    return events, contracts
+
+
+def archived_market(root):
+    """Read the audited calendar and pre-close price provenance from notebook 15."""
+    events, contracts = archived_contracts(root)
+    directory = root / "forecast/kalshi_market_evaluation"
+    prices = pd.read_parquet(directory / "hourly_contract_prices.parquet", columns=[
+        *KEY, "event_ticker", "ticker", "source", "candle_end_at", "trade_at",
+        "price_age", "spread", "stale", "raw_probability"])
     return events, contracts, prices
 
 
